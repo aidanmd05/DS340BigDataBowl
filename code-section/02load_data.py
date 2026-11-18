@@ -1,3 +1,7 @@
+# [AI-SCAFFOLD] Pipeline fixes implemented with AI assistance; include in course disclosure.
+# Extracted from legacy-code/bdb_wr_route_scaffold_refactored.ipynb.
+# Dependencies are imported explicitly; run directly or with run_sections.py.
+
 from importlib import import_module
 import pandas as pd
 
@@ -8,7 +12,7 @@ SEP_COL = _section_01.SEP_COL
 
 # 2. Load the data (WR-only files)
 #
-# WR only tables are saved, but use this if you need to recreate the files. If the files are properly available, this file just loads them 
+# WR only tables are saved, but use this if you need to recreate the files. If the files are properly available, this file just loads them
 # The cell below **builds** `wr_only_players.csv`, `wr_only_results.csv`, `wr_only_trk.csv` and `wr_only_play.csv` if needed
 #
 # - WRs are defined by `nfl_position == "WR"` in `players.csv`
@@ -36,7 +40,7 @@ if not all(p.exists() for p in WR_FILES.values()):
 wr_only_players = pd.read_csv(WR_FILES["players"])
 wr_only_results = pd.read_csv(WR_FILES["results"])
 wr_only_trk     = pd.read_csv(WR_FILES["trk"], parse_dates=["time"])
-wr_only_play    = pd.read_csv(WR_FILES["play"])
+wr_only_play    = pd.read_csv(WR_FILES["play"], low_memory=False)
 
 # Later sections (5-14) use these shorter names for the same WR-only tables.
 players, results, play = wr_only_players, wr_only_results, wr_only_play
@@ -64,5 +68,27 @@ need = {"play": [SEP_COL, "route_ran", "nfl_id"],
 for key, cols in need.items():
     df = {"play": wr_only_play, "trk": wr_only_trk, "results": wr_only_results}[key]
     missing = [c for c in cols if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing columns in {key}: {missing}")
+
+# %%
+# Regular-season outcomes only; competition files may live beside the WR extracts.
+REGULAR_SEASON_ONLY = True
+GAMES_PATH = next((p for p in [DATA_DIR / "games.csv",
+    DATA_DIR.parent / "nfl-big-data-bowl-2027" / "games.csv"] if p.exists()), None)
+if REGULAR_SEASON_ONLY:
+    if GAMES_PATH is None:
+        raise FileNotFoundError("Regular-season filtering requires games.csv in data/ or nfl-big-data-bowl-2027/.")
+    games = pd.read_csv(GAMES_PATH)
+    if not {"game_id", "season_type"}.issubset(games.columns):
+        raise ValueError("games.csv requires game_id and season_type")
+    if games["game_id"].duplicated().any():
+        raise ValueError("games.csv contains duplicate game IDs")
+    unknown = set(wr_only_play["game_id"]) - set(games["game_id"])
+    if unknown:
+        raise ValueError(f"Play rows reference {len(unknown)} unknown game IDs")
+    reg_games = set(games.loc[games["season_type"] == "REG", "game_id"])
+    wr_only_play = wr_only_play[wr_only_play["game_id"].isin(reg_games)].copy()
+    play = wr_only_play
     if __name__ == "__main__":
-        print(f"missing columns in {key}:", missing)
+        print("play rows after regular-season filter:", len(play))

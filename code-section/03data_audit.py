@@ -15,6 +15,7 @@ SEP_COL = _section_01.SEP_COL
 _section_02 = import_module('02load_data')
 wr_ids = _section_02.wr_ids
 wr_only_play = _section_02.wr_only_play
+wr_only_players = _section_02.wr_only_players
 wr_only_results = _section_02.wr_only_results
 wr_only_trk = _section_02.wr_only_trk
 
@@ -110,6 +111,7 @@ def usable_table(att, per, min_routes=None, min_reps=None):
     forty_reps = att[att["drill_type"] == "FORTY_YARD_DASH"].groupby("nfl_id").size().rename("forty_reps")
     fams = list(per.columns)
     tab = (pd.DataFrame(index=sorted(wr_ids))
+           .join(wr_only_players.set_index("nfl_id")[["display_name"]])
            .join(wr_only_results.set_index("nfl_id")[["draft_year"]])
            .join(route_reps).join(forty_reps).join(per))
     fill_cols = ["route_reps", "forty_reps"] + fams
@@ -130,7 +132,8 @@ def usable_table(att, per, min_routes=None, min_reps=None):
 tab, usable = usable_table(wr_attempts, per)
 if __name__ == "__main__":
     print("\nDropped WRs and why:")
-    display(tab[~tab.index.isin(usable.index)][["draft_year", "route_reps", "forty_reps"] + ROUTE_FAMS])
+    display(tab[~tab.index.isin(usable.index)][["display_name", "draft_year", "route_reps", "forty_reps"] + ROUTE_FAMS])
+# Sensitivity: usable_table(wr_attempts, per, min_routes=15) and (..., min_routes=25, min_reps=6)
 
 
 # ---- 3.6 Official Combine numbers: coverage ----
@@ -140,5 +143,5 @@ official_cols = [c for c in official_cols if c in wr_only_results.columns]
 if __name__ == "__main__":
     print(f"Non-null counts over {len(wr_only_results)} WR rows:")
     print(wr_only_results[official_cols].notna().sum().to_string())
-# Leaves out NGS (Next Generation Stats) values since these values undergo a ML process themselves 
+# Leaves out NGS (Next Generation Stats) values since these values undergo a ML process themselves
 # and may be correlated with combine values already fed in (avoid data leakage)
