@@ -42,7 +42,7 @@ def build_targets(play_df, wr_ids):
         for k, fam in enumerate(ROUTE_FAMS):
             gg = g[g["fam"] == fam]
             if len(gg) >= CFG["min_routes_per_family"]:
-                y[k], ym[k], w[k] = gg[SEP_COL].mean(), 1.0, math.sqrt(len(gg))   # TODO: shrinkage
+                y[k], ym[k], w[k] = gg[SEP_COL].mean(), 1.0, math.sqrt(len(gg))   # consider further reductions to noisy data (shrinkage?)
         if ym.sum() > 0:
             out[pid] = (y, ym, w)
     return out
