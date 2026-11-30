@@ -178,6 +178,52 @@ def summarize(scored, min_routes=20):
     return pd.DataFrame(rows)
 
 
+def build_split_targets(rows, ids, train_indices, families, min_routes=20,
+                        prior_routes=100, prior_players=15):
+    """Build fold-safe separation-z targets, one per player and route family."""
+    ids = np.asarray(ids)
+    train_indices = np.asarray(train_indices, dtype=int)
+    if ids.ndim != 1 or len(np.unique(ids)) != len(ids):
+        raise ValueError('ids must be a unique one-dimensional player list')
+    if train_indices.ndim != 1 or len(train_indices) == 0:
+        raise ValueError('At least one training player is required')
+    if (train_indices < 0).any() or (train_indices >= len(ids)).any():
+        raise ValueError('Training indices are outside the player list')
+    if min_routes < 1:
+        raise ValueError('min_routes must be positive')
+
+    training_ids = set(ids[train_indices].tolist())
+    reference_rows = rows[rows.nfl_id.isin(training_ids)]
+    if reference_rows.empty:
+        raise ValueError('Training players have no regular-season reference routes')
+    reference = ContextReference(prior_routes, prior_players).fit(reference_rows)
+    y = np.zeros((len(ids), len(families)), dtype=np.float32)
+    mask = np.zeros_like(y, dtype=bool)
+    counts = np.zeros_like(y, dtype=np.int32)
+
+    for i, pid in enumerate(ids):
+        rookie = rows[rows.nfl_id.eq(pid) & rows.is_rookie_season]
+        if rookie.empty:
+            continue
+        local_reference = reference
+        if pid in training_ids:
+            leave_one_out_rows = reference_rows[reference_rows.nfl_id.ne(pid)]
+            local_reference = ContextReference(prior_routes, prior_players).fit(leave_one_out_rows)
+        summary = summarize(local_reference.transform(rookie), min_routes)
+        family_summary = summary[summary.scope.eq('family')].set_index('route')
+
+        for j, family in enumerate(families):
+            if family not in family_summary.index:
+                continue
+            row = family_summary.loc[family]
+            counts[i, j] = int(row.n_separation)
+            if row.separation_eligible and np.isfinite(row.separation_z):
+                y[i, j] = row.separation_z
+                mask[i, j] = True
+
+    return y, mask, counts, reference
+
+
 def save_arrays(summary, ids, routes, output, min_routes):
     """Receiver-aligned outcomes, masks and counts; Combine reps join by nfl_id later."""
     labels = [f'route:{r}' for r in sorted(routes)] + [f'family:{f}' for f in sorted(set(ROUTE_FAMILY.values()))]

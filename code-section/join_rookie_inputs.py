@@ -158,28 +158,18 @@ def add_participation(arrays, report, rookie_routes, threshold=20):
 
 
 def select_prediction_outputs(arrays, families=('break','short','vertical')):
-    """Select family-level separation quality and volume without dropping receivers.
-
-    Route volume counts every recorded rookie route, not just routes with usable
-    separation, and has no 20-route minimum. No-record receivers remain masked.
-    Full prepared outcomes remain available in y/mask for inspection.
-    """
+    """Select family-level separation-z targets without dropping receivers."""
     labels = list(arrays['output_labels'])
     metrics = list(arrays['metric_names'])
     indices = [labels.index(f'family:{family}') for family in families]
     sep_index = metrics.index('separation_z')
-    shape = (len(arrays['nfl_ids']),len(indices),2)
-    values = np.zeros(shape,dtype=np.float32)
-    valid = np.zeros(shape,dtype=bool)
-    values[:,:,0] = arrays['y'][:,indices,sep_index]
-    valid[:,:,0] = arrays['mask'][:,indices,sep_index]
-    valid[:,:,1] = arrays['participation_observed_mask'][:,indices]
-    values[:,:,1] = arrays['participation_route_counts'][:,indices]
+    values = arrays['y'][:,indices,sep_index].copy()
+    valid = arrays['mask'][:,indices,sep_index].copy()
     values[~valid] = 0.
     arrays['prediction_y'] = values
     arrays['prediction_mask'] = valid
     arrays['prediction_output_labels'] = np.asarray([f'family:{family}' for family in families])
-    arrays['prediction_metric_names'] = np.asarray(['separation_z','route_count'])
+    arrays['prediction_metric_names'] = np.asarray(['separation_z'])
     arrays['prediction_separation_counts'] = arrays['counts'][:,indices,sep_index].copy()
 
 
@@ -192,11 +182,9 @@ def prediction_table(arrays):
             value = arrays['prediction_y'][i,j]
             rows.append(dict(nfl_id=int(pid),draft_year=int(arrays['draft_year'][i]),
                 route_family=str(label).split(':',1)[1],
-                separation_z=float(value[0]) if valid[0] else np.nan,
-                separation_valid=bool(valid[0]),
-                n_separation=int(arrays['prediction_separation_counts'][i,j]),
-                route_count=int(value[1]) if valid[1] else np.nan,
-                route_count_valid=bool(valid[1])))
+                separation_z=float(value) if valid else np.nan,
+                separation_valid=bool(valid),
+                n_separation=int(arrays['prediction_separation_counts'][i,j])))
     return pd.DataFrame(rows)
 
 
@@ -211,7 +199,7 @@ but do not count toward that minimum. Receivers were joined by `nfl_id`, not row
 outcomes** and are retained with false performance masks.
 
 - `joined_inputs_outcomes.npz`: aligned, unstandardized sequences and outcomes.
-- `prediction_targets.csv`: the chosen two outcomes per route family. This is the
+- `prediction_targets.csv`: the separation-z target for each route family. This is the
   main human-readable table for the first LSTM outputs; unavailable labels are blank.
 - `player_join_report.csv`: every WR roster member, with name/year, rep counts,
   count of valid outcome entries, rookie record availability, inclusion flag and exclusion reasons. Valid
@@ -225,23 +213,15 @@ outcomes** and are retained with false performance masks.
 
 ## Selected LSTM prediction outputs
 
-The first prediction task is **separation z-score and recorded rookie route count**
-for each of `break`, `short`, and `vertical`: six predictions per receiver. The
-selected tensor has shape `{tuple(metadata['prediction_y_shape'])}`. All 106 current
-receivers remain included. Route counts are raw counts, not percentages, threshold
-flags, log counts or standardized values. They count every recorded route in the
-family, including routes without separation. FLAT/SCREEN are outside these families.
-
-Separation uses its existing 20-observation eligibility rule. Route counts do not
-require 20 routes: a recorded count of 3 is a valid count label. With recorded rookie
-routes in another family, zero routes in a family is a valid **recorded-dataset**
-zero. If a receiver has no recorded rookie routes at all, all count labels are
-masked unknown. Counts describe available records, not confirmed full-season totals.
+The prediction task is **separation z-score** for each of `break`, `short`, and
+`vertical`: three predictions per receiver. The selected tensor has shape
+`{tuple(metadata['prediction_y_shape'])}`. All 106 current receivers remain included.
+Separation uses its existing 20-observation eligibility rule. FLAT/SCREEN are
+outside these families.
 
 `prediction_targets.csv` has `nfl_id`, `draft_year`, `route_family`, `separation_z`,
-`separation_valid`, `n_separation`, `route_count`, and `route_count_valid`. The
-separation count is supporting scorable observations, whereas route_count is the
-chosen volume outcome. The validity flags govern which values are future labels.
+`separation_valid`, and `n_separation`. The count is supporting scorable
+observations; the validity flag determines whether separation is a usable label.
 
 ## Array layout
 
@@ -253,9 +233,9 @@ chosen volume outcome. The validity flags govern which values are future labels.
 | `rep_player_index` | For each rep, index i into `nfl_ids`; this links every input rep back to its outcome row. |
 | `rep_event_ids` | Original Combine attempt IDs; an attempt is identified by event ID and receiver ID together. |
 | `rep_drill_ids`, `rep_family_ids` | Per-rep canonical drill and movement-family IDs. Decode with metadata mappings. |
-| `prediction_y` | Selected targets: (players, three families, two metrics), in the label order below. This is the array intended for the upcoming LSTM dataset integration. |
-| `prediction_mask` | Per-player/family/metric validity flags. False entries in prediction_y are zero placeholders, not zero performance. |
-| `prediction_output_labels`, `prediction_metric_names` | Family order (break, short, vertical) and metric order (separation_z, route_count). |
+| `prediction_y` | Selected separation-z targets: (players, three families), in the label order below. |
+| `prediction_mask` | Per-player/family validity flags. False entries in prediction_y are zero placeholders, not zero performance. |
+| `prediction_output_labels`, `prediction_metric_names` | Family order (break, short, vertical) and target name (separation_z). |
 | `prediction_separation_counts` | Supporting separation observation count for each player/family; no loss weights have been chosen. |
 | `y` | Full original prepared outcomes, shape `{tuple(metadata['y_shape'])}` = (players, route/family outputs, metrics), preserved from the rookie target package when available; missing source rows receive zeros and false masks. |
 | `mask` | Boolean validity mask with the same shape as y. False entries must not contribute to a future loss. |

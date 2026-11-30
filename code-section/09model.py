@@ -24,7 +24,7 @@ FAMILIES = _section_01.FAMILIES
 
 # %%
 class RepEncoder(nn.Module):
-    """[AI-SCAFFOLD] LSTM over one rep; drill embedding appended at every timestep."""
+    """LSTM over one rep; drill embedding appended at every timestep."""
     def __init__(self, n_channels, n_drills, drill_dim, hidden, dropout):
         super().__init__()
         self.drill_emb = nn.Embedding(n_drills, drill_dim)
@@ -36,7 +36,7 @@ class RepEncoder(nn.Module):
         return self.drop(h[-1])                          # (N, hidden)
 
 class Pool(nn.Module):
-    """[AI-SCAFFOLD] Mask-aware pooling over reps. h: (B, R, D), mask: (B, R) True = real rep."""
+    """Mask-aware pooling over reps. h: (B, R, D), mask: (B, R) True = real rep."""
     def __init__(self, kind, dim, heads=2, dropout=0.1):
         super().__init__()
         self.kind = kind

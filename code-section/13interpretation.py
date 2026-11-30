@@ -2,10 +2,10 @@
 
 [AI-SCAFFOLD] AI-assisted implementation.
 
-Each evaluation saves residuals with route volume, draft slot and attribute opt-outs;
-A versus C+A predictions (A versus B for baseline-only runs); and model metrics
-with player-bootstrap intervals. Pooling experiments save held-out rep weights.
-Weights are shared across route outputs and are descriptive, not causal importance.
-Family-only ablations use a matched cohort and identical folds for every model.
+Each evaluation saves model residuals, a comparison of the two feature sets, and
+metrics with player-bootstrap intervals. Pooling experiments save held-out rep
+weights. Weights are shared across route outputs and are descriptive, not causal
+importance. Pooling ablations use a matched cohort and identical folds for every
+feature-set/pooling combination.
 """
 from evaluation import interpretation

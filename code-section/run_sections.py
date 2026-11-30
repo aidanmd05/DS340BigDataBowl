@@ -10,14 +10,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--through", type=int, choices=range(1, 15), default=14,
                         help="Last section to execute (default: 14).")
-    parser.add_argument("--evaluate", choices=["baselines", "neural", "ablations"],
+    parser.add_argument("--evaluate", choices=["neural", "ablations"],
                         help="Execute shared evaluation instead of importing sections.")
     args, extra = parser.parse_known_args()
     if args.evaluate:
         from evaluation import main as evaluate
-        flags = [] if args.evaluate == "baselines" else ["--neural"]
-        if args.evaluate == "ablations":
-            flags += ["--ablations", "--require-all-families"]
+        flags = ["--ablations"] if args.evaluate == "ablations" else []
         return evaluate(flags + extra)
     if extra:
         parser.error("Evaluation flags require --evaluate")

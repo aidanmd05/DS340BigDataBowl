@@ -21,10 +21,10 @@ reps = _section_05.reps
 _section_06 = import_module('06targets')
 targets = _section_06.targets
 
-# %% [markdown]
-# ## 7. Baselines A and B with the evaluation harness (your milestone)
+# ## 7. Legacy baseline utilities (not used by the shared evaluation runner)
 #
-# Everything here is scored with the **same folds and metrics** later used for the neural model, so numbers are comparable.
+# These helpers remain available for the original milestone/notebook workflow.
+# The current shared evaluation compares only the two LSTM feature sets.
 #
 # **Splits.** Players are the unit. Default: shuffled K-fold over players (each player appears in exactly one test fold). Secondary check: **leave one draft class out** (the realistic "predict the next class" test), if the audit shows enough WRs per class.
 #
@@ -36,7 +36,6 @@ targets = _section_06.targets
 #
 # If A or B matches the neural model, that is a result worth reporting.
 
-# %%
 def make_player_table(reps, targets, results=None, cfg=None):
     """[AI-SCAFFOLD] One entry per WR that has targets and >= min_reps_per_player reps."""
     cfg = CFG if cfg is None else cfg
@@ -81,17 +80,6 @@ def score(pred, Y, YM, W=None):
                          r2=float(1 - ((y - p) ** 2).sum() / ss_tot) if ss_tot > 0 else np.nan))
     return pd.DataFrame(rows)
 
-def ridge_oof(X, Y, YM, mode="kfold", alpha=10.0):
-    """Compatibility helper; fold-local imputation and scaling, strict target checks.
-
-    For route-adjusted targets use evaluation.py, which rebuilds targets within folds.
-    """
-    from evaluation import ridge_predict
-    oof = np.full_like(Y, np.nan)
-    for tr, te in get_splits(len(X), mode):
-        oof[te], _ = ridge_predict(X, tr, te, Y, YM, alpha)
-    return oof
-
-# Feature construction and model comparisons live in evaluation.py so every model
-# uses identical folds, adjusted targets, and training-only preprocessing.
-# Run: python code-section/run_sections.py --evaluate baselines
+# Shared LSTM comparisons:
+# python code-section/run_sections.py --evaluate neural
+# python code-section/run_sections.py --evaluate ablations

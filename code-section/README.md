@@ -13,27 +13,30 @@ Run from the repository root:
 # Load, audit, clean, and build inputs without starting training.
 .venv/bin/python code-section/run_sections.py --through 7
 
-# Five-fold baselines: mean, A, B, draft-only, and A + draft pick.
-.venv/bin/python code-section/run_sections.py --evaluate baselines --output outputs/baselines
-
-# Main comparison adds sequence-only C and C + A, with three seeds by default.
+# Compact comparison: LSTM-only and LSTM + official Combine measurements, mean pooling.
 .venv/bin/python code-section/run_sections.py --evaluate neural --output outputs/neural
 
-# Fast end-to-end check of pooling and drill-family variants; not final results.
+# Full 2 x 4 feature-set/pooling comparison; use small settings for a smoke test.
 .venv/bin/python code-section/run_sections.py --evaluate ablations --folds 2 --epochs 2 --seeds 1 --bootstrap 20 --output outputs/smoke
 
-# Secondary generalization check; pools predictions across held-out draft classes.
-.venv/bin/python code-section/run_sections.py --evaluate baselines --mode draft_class --output outputs/draft_classes
+# Secondary generalization check across held-out draft classes.
+.venv/bin/python code-section/run_sections.py --evaluate ablations --mode draft_class --output outputs/draft_classes
 
 # Focused correctness checks (requires local data).
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Use a fresh output directory for each evaluation. `--evaluate ablations` matches
-**every model's cohort** to players with both sprint and route reps, then compares
-mean/max/weighted/attention pooling and route-only/sprint-only inputs. Main
-comparisons retain all eligible players. Each experiment uses identical outer
+Use a fresh output directory for each evaluation. The two neural feature sets are
+LSTM sequence inputs alone and those same inputs plus the seven official Combine
+results/body measurements (40-yard, three-cone, shuttle, vertical, broad jump,
+height, and weight); draft pick is not an input. `--evaluate neural` runs these
+sets with mean pooling. `--evaluate ablations` runs all four player-pooling methods
+(mean, max, learned-weight, self-attention) for both sets and matches the cohort to
+players with both sprint and route reps. Every model in a run uses identical outer
 folds, inner validation players, seeds, and fold-specific target values.
+`metrics.csv` includes model scores plus paired contrasts: augmented versus
+sequence-only at the same pooler, and each non-mean pooler versus mean within a
+feature set.
 
 `evaluation.py --help` lists flags including `--min-routes` (15/20/25 sensitivity),
 `--min-route-reps`, `--timesteps`, `--channels`, `--epochs`, and `--seeds`.
@@ -144,9 +147,9 @@ positives. Original performance values, masks and supporting counts are unchange
 Use `--overwrite` to regenerate the existing joined outputs explicitly.
 
 See [the joined-data guide](../outputs/lstm_inputs/README.md) for array definitions
-and loading examples. No splits, scaling, loss weighting, model
-training or evaluation are performed. Existing training commands have not been
-switched to these new outcomes.
+and loading examples. This join step performs no splits, scaling, loss weighting,
+training or evaluation. The single-run trainer and shared evaluation runner build
+fold-safe targets from the raw rookie routes before training.
 
 ## First training run with the new outcomes
 
@@ -177,52 +180,57 @@ test evaluation. A training arithmetic-mean predictor is reported for comparison
 Results, named test predictions, learning curves, held-out plots, reference/scaling
 parameters, split membership and checkpoint are in
 [outputs/lstm_single_run/README.md](../outputs/lstm_single_run/README.md).
-The older `--evaluate neural` command below still uses its original target pathway.
+The shared `--evaluate neural` and `--evaluate ablations` commands now use the same
+rookie separation-z-score and recorded-route-count targets, rebuilt inside each fold.
 
 ## Data and evaluation contract
 
 WR extracts live in `data/`. `games.csv` must be in `data/` or
 `nfl-big-data-bowl-2027/`; its verified `season_type == "REG"` mapping filters the
 outcomes before audit or training. Unknown game IDs and missing columns fail early.
-Player eligibility requires at least three **route-drill** reps and at least one
-route-family target with 20 finite separation observations by default. Sprint reps
-do not count toward the route threshold.
+The evaluation cohort requires at least three **route-drill** reps; rookie outcome
+availability is not an inclusion requirement. Sprint reps do not count toward this
+input threshold.
 
-Targets are mean separation residuals after subtracting route-type means. Those
-means are fitted on **inner-training players only** and shared across models in
-that fold. An unseen training route type uses the training mean for its family;
-an entirely absent training family fails explicitly. The exploratory audit's
-all-player route adjustment is never passed to evaluation. Raw section-6 targets
-establish eligibility only.
+Each model predicts six outputs: separation z-score and recorded rookie route count
+for `break`, `short`, and `vertical`. Separation references are fitted from the
+fold's inner-training players only, using all available regular-season seasons for
+those players. Each inner-training player's own rows are excluded when building
+that player's separation targets; validation and outer-test targets use the common
+inner-training reference. Context construction happens once per fold, before model
+training, and is shared by all models in the comparison. Route counts are recorded
+rookie-season counts, not confirmed full-season totals; players with no recorded
+rookie routes have unknown counts, not zero labels.
 
-Ridge models fit on outer-training players. Neural models fit on inner-training
-players and early-stop on inner-validation players, with no outer-test access.
-Imputation, missingness flags and scaling are fitted on each model's training
-partition. Baselines use unweighted Ridge; neural loss uses square-root route-count
-weights. Metrics are unweighted player-level Spearman and R². Bootstrap intervals
-resample players with fixed OOF predictions, including paired differences versus A;
-they do not estimate uncertainty from retraining or selecting experiments. Seed
-scores are saved separately. Use inner validation for model selection; exploratory
-OOF ablation comparisons are not a new independent final test.
+Target scaling is fitted on observed inner-training labels only. Route counts use
+`log1p`; masked loss gives each observed family/metric output equal weight. Input
+imputation and scaling are also training-only. Neural models early-stop on the
+inner-validation players and never train on the outer-test players. Both feature sets
+and all pooling variants use the same outer folds and target values. Metrics include
+MAE, RMSE, Spearman and R² by family and target; paired bootstrap intervals resample
+players with fixed out-of-fold predictions. They do not measure uncertainty from
+retraining or experiment selection. Seed scores are saved separately.
 
 QC rejects short/gapped attempts, impossible peak speeds, invalid timestamps and
 nonfinite kinematic channels. Reps are sorted and interpolated in actual elapsed
 time; the last channel is duration in seconds. Route reps retain their moving
 interval, while sprint rollout ends when speed falls below half the peak. Automatic
 route-break/catch alignment and break-retention features remain deferred until
-validated against labeled examples. Coverage/cushion adjustment and shrinkage are
-also not applied.
+validated against labeled examples. Coverage and cushion are currently used to
+construct rookie outcome context, not as Combine-sequence input features.
 
 ## Outputs
 
 Each run writes resolved configuration, data hashes, software versions, cohort and
-player folds; training preprocessing and route adjustments; per-model OOF CSVs;
-neural weights, per-seed predictions and scores; metrics with paired player-bootstrap
-95% intervals; residual tables and diagnostic/comparison plots; and sampled rep
-traces. Weighted/attention runs also save held-out per-rep pooling weights.
-Weights are shared across route outputs, and are descriptive rather than causal.
-Fold checkpoints retain completed predictions if a later fold fails; automatic
-resume is not implemented.
+player folds; fold-specific rookie context buckets and target scalers; per-model
+OOF CSVs; neural weights, per-seed predictions and scores; metrics with paired
+player-bootstrap 95% intervals; residual tables and diagnostic/comparison plots;
+and sampled rep traces. `training_diagnostics.csv` summarizes best epoch, train and
+validation loss at that epoch, epochs run, and stopping reason for each model/fold/
+seed. Each fit also saves its full per-epoch train/validation history. Weighted/
+attention runs save held-out per-rep pooling weights, shared across outputs and
+descriptive rather than causal. Fold checkpoints retain completed predictions if a
+later fold fails; automatic resume is not implemented.
 
 Numbered filenames and `# %%` cell markers remain available for notebook-style
 exploration. `run_sections.py` without `--evaluate` imports them in order and does
@@ -251,7 +259,7 @@ marked `[AI-SCAFFOLD]`; update the course disclosure to include these changes.
 
 # DS340 Final Project Scaffold: Combine Drill Sequences -> NFL WR Route Performance
 
-**Question.** Does a learned representation of a WR's Combine drill movement (LSTM encoders + pooling) predict NFL route performance (e.g. separation at pass forward) *beyond* the official Combine numbers and draft position?
+**Question.** Does a learned representation of a WR's Combine drill movement (LSTM encoders + pooling) predict NFL route performance (e.g. separation at pass forward), and do official Combine measurements improve those predictions?
 
 **Pipeline.**
 ```
@@ -260,13 +268,14 @@ reps in each drill family -> [LSTM encoder(s)] -> one vector per rep
         -> (+ optional attributes) -> [MLP head] -> one prediction per route family
 ```
 
-**Feature sets compared (same downstream evaluation for all):**
-- **A**: official Combine numbers + height/weight (+ draft pick as a variation)
-- **B**: hand-built kinematics from the tracking data (top speed, braking, turn sharpness, ...)
-- **C**: learned (LSTM / attention model)
+**Feature sets compared:**
+- **LSTM-only**: sequence representations from the Combine drill tracking.
+- **LSTM + Combine**: the same sequence representations plus seven official test/body measurements.
+
+Each feature set is evaluated with mean, max, learned-weight, or self-attention pooling.
 
 **How the sections map to your milestones**
-- Sections 1-7 (setup, audit, cleaning, tensors, targets, baselines A/B) = your **mid-project TA milestone** (aim for ~Nov 17).
+- Sections 1-7 (setup, audit, cleaning, tensors, targets, baseline utilities) = your **mid-project TA milestone** (aim for ~Nov 17).
 - Sections 8-11 = the neural model and grouped cross-validation.
 - Sections 12-13 = variations/ablations and interpretation (figures for the paper + lightning talk).
 
