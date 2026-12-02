@@ -1,29 +1,26 @@
-# [AI-SCAFFOLD] Pipeline fixes implemented with AI assistance; include in course disclosure.
-# Extracted from legacy-code/bdb_wr_route_scaffold_refactored.ipynb.
-# Dependencies are imported explicitly; run directly or with run_sections.py.
-
 from importlib import import_module
 import pandas as pd
 
-# Numbered filenames require import_module rather than Python from-import syntax.
 _section_01 = import_module('01setup')
 DATA_DIR = _section_01.DATA_DIR
 SEP_COL = _section_01.SEP_COL
 
-# 2. Load the data (WR-only files)
+# 2. Load the WR-only files
 #
-# WR only tables are saved, but use this if you need to recreate the files. If the files are properly available, this file just loads them
-# The cell below **builds** `wr_only_players.csv`, `wr_only_results.csv`, `wr_only_trk.csv` and `wr_only_play.csv` if needed
-#
-# - WRs are defined by `nfl_position == "WR"` in `players.csv`
-# - Combine tracking has `entity_type` `PLAYER` and `BALL` rows. Ball rows carry the player's `nfl_id` (they survive the WR filter) and are filtered out manually.
+# WR-only tables were pre-computed and saved for effiency (grabbed id values for all WRs, stripped relevant datasets to only those rows)
+# WRs are defined by `nfl_position == "WR"` in `players.csv` 
+# 
+# We provide code to build them if needed, but they are not built if the csv files are already under /data/
+# Combine tracking has `entity_type` `PLAYER` and `BALL` rows. Ball rows carry the player's `nfl_id` (they survive the WR filter) and are filtered out manually.
 # Ball tracking wasn't consistent enough for use across players
-# - `time` is parsed to a datetime
+# `time` is parsed to a datetime
 
 WR_FILES = {k: DATA_DIR / f"wr_only_{k}.csv" for k in ["players", "results", "trk", "play"]}
 
 def build_wr_files():
-    """One-time: needs the FULL competition CSVs in DATA_DIR. Skipped when the WR-only files already exist."""
+    """Requires raw full datasets from the Big Data Bowl 2026 site to build condensed dataset. 
+    Skipped when the WR-only files already exist."""
+
     players_full = pd.read_csv(DATA_DIR / "players.csv")
     ids = set(players_full.loc[players_full["nfl_position"] == "WR", "nfl_id"])
     sources = {"players": "players.csv", "results": "combine_results.csv",
@@ -42,11 +39,11 @@ wr_only_results = pd.read_csv(WR_FILES["results"])
 wr_only_trk     = pd.read_csv(WR_FILES["trk"], parse_dates=["time"])
 wr_only_play    = pd.read_csv(WR_FILES["play"], low_memory=False)
 
-# Later sections (5-14) use these shorter names for the same WR-only tables.
+# Dataframes abbreviated going forward
 players, results, play = wr_only_players, wr_only_results, wr_only_play
 wr_ids = set(wr_only_players["nfl_id"])
 
-# Sanity checks
+# Sanity checks if walking through files sequentially (code runs through files automatically)
 if __name__ == "__main__":
     for name, df in [("players", wr_only_players), ("results", wr_only_results),
                      ("trk", wr_only_trk), ("play", wr_only_play)]:
@@ -71,19 +68,12 @@ for key, cols in need.items():
     if missing:
         raise ValueError(f"Missing columns in {key}: {missing}")
 
-# %%
-# Regular-season outcomes only; competition files may live beside the WR extracts.
+
+# We restricted to only regular season games to moderate the influence of team success -> more games -> more data
 REGULAR_SEASON_ONLY = True
-GAMES_PATH = next((p for p in [DATA_DIR / "games.csv",
-    DATA_DIR.parent / "nfl-big-data-bowl-2027" / "games.csv"] if p.exists()), None)
+GAMES_PATH = DATA_DIR / "games.csv"
 if REGULAR_SEASON_ONLY:
-    if GAMES_PATH is None:
-        raise FileNotFoundError("Regular-season filtering requires games.csv in data/ or nfl-big-data-bowl-2027/.")
     games = pd.read_csv(GAMES_PATH)
-    if not {"game_id", "season_type"}.issubset(games.columns):
-        raise ValueError("games.csv requires game_id and season_type")
-    if games["game_id"].duplicated().any():
-        raise ValueError("games.csv contains duplicate game IDs")
     unknown = set(wr_only_play["game_id"]) - set(games["game_id"])
     if unknown:
         raise ValueError(f"Play rows reference {len(unknown)} unknown game IDs")

@@ -39,7 +39,8 @@ sequence-only at the same pooler, and each non-mean pooler versus mean within a
 feature set.
 
 `evaluation.py --help` lists flags including `--min-routes` (15/20/25 sensitivity),
-`--min-route-reps`, `--timesteps`, `--channels`, `--epochs`, and `--seeds`.
+`--min-route-reps`, `--timesteps`, `--epochs`, and `--seeds`. Tracking channels stay
+fixed to the default derived channel set in `01setup.py`.
 Each invocation rebuilds reps, targets, the cohort, and splits from its configuration;
 changing an imported `CFG` alone does not update notebook-style module globals.
 Sections 11 and 12 expose Python wrappers around the same runner.

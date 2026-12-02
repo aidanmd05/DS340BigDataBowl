@@ -452,7 +452,6 @@ def main(argv=None):
     parser.add_argument('--prior-routes', type=int, default=100)
     parser.add_argument('--prior-players', type=int, default=15)
     parser.add_argument('--timesteps', type=int, default=setup.CFG['T'])
-    parser.add_argument('--channels', choices=setup.CHANNEL_SETS, default='derived')
     args = parser.parse_args(argv)
     if min(args.epochs, args.seeds, args.min_routes, args.min_route_reps,
            args.prior_routes, args.prior_players) < 1 or args.bootstrap < 0:
@@ -460,8 +459,7 @@ def main(argv=None):
     cfg = {**setup.CFG, 'epochs':args.epochs, 'n_seeds':args.seeds, 'n_folds':args.folds,
            'min_routes_per_family':args.min_routes, 'min_reps_per_player':args.min_route_reps,
            'prior_routes':args.prior_routes, 'prior_players':args.prior_players,
-           'T':args.timesteps, 'channels':setup.CHANNEL_SETS[args.channels],
-           'require_all_families':args.require_all_families}
+           'T':args.timesteps, 'require_all_families':args.require_all_families}
     # Small LSTMs are much faster without CPU thread oversubscription.
     torch.set_num_threads(1)
     run_evaluation(cfg, args.output, args.mode, args.ablations, args.bootstrap)
