@@ -65,11 +65,11 @@ wr_attempts["in_scope"] = has_supported_drill_type & is_not_excluded_drill
 # Players and reps per base drill across draft years (id any data gaps between years)
 if __name__ == "__main__":
     print("WRs per drill")
-    display(wr_attempts.pivot_table(index=["drill_type", "base"], columns="draft_year",
-                                    values="nfl_id", aggfunc="nunique", fill_value=0))
+    print(wr_attempts.pivot_table(index=["drill_type", "base"], columns="draft_year",
+                                  values="nfl_id", aggfunc="nunique", fill_value=0).to_string())
     print("Reps per drill")
-    display(wr_attempts.pivot_table(index=["drill_type", "base"], columns="draft_year",
-                                    values="event_id", aggfunc="nunique", fill_value=0))
+    print(wr_attempts.pivot_table(index=["drill_type", "base"], columns="draft_year",
+                                  values="event_id", aggfunc="nunique", fill_value=0).to_string())
 
 
 # Route Reps per WR
@@ -149,7 +149,9 @@ def usable_table(wr_combine_attempts, per):
 all_players, usable = usable_table(wr_attempts, route_counts_per_player_family)
 if __name__ == "__main__":
     print("\nDropped WRs and why:")
-    display(all_players[~all_players.index.isin(usable.index)][["display_name", "draft_year", "combine_route_reps", "forty_reps"] + ROUTE_FAMS])
+    print(all_players[~all_players.index.isin(usable.index)][
+        ["display_name", "draft_year", "combine_route_reps", "forty_reps"] + ROUTE_FAMS
+    ].to_string())
 
 
 

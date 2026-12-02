@@ -82,8 +82,8 @@ qc_tbl = attempt_qc(trk_k)
 if __name__ == "__main__":
     # AI ASSISTANCE: Updated print statements for readability
     print("Distributions by drill type:")
-    display(qc_tbl.groupby("drill_type")[["n_frames", "peak_speed", "max_gap"]]
-            .quantile([0.0, 0.01, 0.5, 0.99, 1.0]).round(2))
+    print(qc_tbl.groupby("drill_type")[["n_frames", "peak_speed", "max_gap"]]
+          .quantile([0.0, 0.01, 0.5, 0.99, 1.0]).round(2).to_string())
     print("Flags:", qc_tbl[["bad_short", "bad_gap", "bad_speed", "bad_nan", "bad_time", "bad_channels", "bad"]].sum().to_dict())
     print("Attempts flagged by drill type:", qc_tbl.groupby("drill_type")["bad"].sum().to_dict())
 
@@ -109,7 +109,7 @@ peak["sign_after"] = np.where(peak["side"] == "LEFT", -peak["sign_before"], peak
 chk = (peak[peak["side"].notna()].groupby(["drill_base", "side"])[["sign_before", "sign_after"]]
        .mean().round(2))
 if __name__ == "__main__":
-    display(chk)
+    print(chk.to_string())
 
 MIRROR_LEFT = True
 if MIRROR_LEFT:
