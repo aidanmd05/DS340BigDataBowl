@@ -200,7 +200,7 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
     return pd.DataFrame(rows)
 
 
-def neural_predict(cfg, ids, by_player, attrs, y, mask, weights, inner, val, test, fold, out,
+def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, out,
                    label, seed_index, target_mean, target_std):
     data = import_module('08dataset_and_batching')
     models = import_module('09model')
@@ -211,7 +211,7 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, weights, inner, val, tes
     z = scaler.transform(attrs)
     scalers = data.fit_scalers([ids[i] for i in inner], by_player, z[inner])
     def loader(idx, shuffle=False):
-        return DataLoader(data.PlayerDataset(idx, ids, by_player, z, y, mask, weights, scalers),
+        return DataLoader(data.PlayerDataset(idx, ids, by_player, z, y, mask, scalers),
                           batch_size=cfg['batch_size'], shuffle=shuffle, collate_fn=data.collate)
     model = models.PlayerModel(by_player[ids[0]][0]['x'].shape[1],
                                len(import_module('05rep_tensors').DRILL_IDS), z.shape[1],
@@ -326,7 +326,6 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
         target_mean, target_std = training.fit_target_scaler(y, mask, inner)
         flat_scaled_y = training.scale_targets(y, mask, target_mean, target_std)
         flat_mask = mask.astype(np.float32)
-        weights = np.ones_like(flat_scaled_y, dtype=np.float32)
         if (mask[inner].sum(axis=0) < 2).any():
             raise ValueError(f'Fold {fold}: fewer than two inner-training targets for a family')
         y_oof[te], mask_oof[te], count_oof[te] = y[te], mask[te], counts[te]
@@ -337,7 +336,7 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
             local_cfg = {**cfg, **override}
             for seed in range(cfg['n_seeds']):
                 seed_predictions[name][seed, te], training_info = neural_predict(
-                    local_cfg, ids, by_player, a, flat_scaled_y, flat_mask, weights,
+                    local_cfg, ids, by_player, a, flat_scaled_y, flat_mask,
                     inner, val, te, fold, output, name, seed, target_mean, target_std)
                 training_diagnostics.append(dict(model=name, fold=fold, seed_index=seed,
                                                  **training_info))

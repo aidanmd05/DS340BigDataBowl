@@ -4,7 +4,7 @@ import torch
 
 # Dataset and batching
 #
-# Train/test/validation splits are decided per player: a set of reps (each `(T, C)`), their drill and family ids, an attribute vector, and the targets with their mask and weights.
+# Train/test/validation splits are decided per player: a set of reps (each `(T, C)`), their drill and family ids, an attribute vector, and the targets with their mask.
 #
 # Players have different numbers of reps, so the collate function pads to the largest count in the batch and returns a boolean `mask` marking real reps. Every later module must respect that mask (padding must never influence pooling or attention).
 # 
@@ -28,10 +28,10 @@ class PlayerDataset(Dataset):
     worked collaboratively to implement it
     """
 
-    def __init__(self, idx, player_ids, reps_by_player, attrs, Y, YM, W, scalers):
+    def __init__(self, idx, player_ids, reps_by_player, attrs, Y, YM, scalers):
         self.idx, self.player_ids = idx, player_ids
         self.reps_by_player, self.attrs = reps_by_player, attrs
-        self.Y, self.YM, self.W = Y, YM, W
+        self.Y, self.YM = Y, YM
         self.ch_mean, self.ch_std, self.a_mean, self.a_std = scalers
     def __len__(self):
         return len(self.idx)
@@ -44,7 +44,7 @@ class PlayerDataset(Dataset):
             drill=torch.tensor([r["drill_id"] for r in reps]),
             fam=torch.tensor([r["family_id"] for r in reps]),
             attrs=torch.tensor((self.attrs[j] - self.a_mean) / self.a_std, dtype=torch.float32),
-            y=torch.tensor(self.Y[j]), ym=torch.tensor(self.YM[j]), w=torch.tensor(self.W[j]))
+            y=torch.tensor(self.Y[j]), ym=torch.tensor(self.YM[j]))
 
 def collate(batch):
     """Pad the rep dimension to the max count in the batch and build the validity mask.
@@ -73,5 +73,4 @@ def collate(batch):
         "attrs": torch.stack([example["attrs"] for example in batch]),
         "y": torch.stack([example["y"] for example in batch]),
         "ym": torch.stack([example["ym"] for example in batch]),
-        "w": torch.stack([example["w"] for example in batch]),
     }

@@ -6,25 +6,21 @@ import torch.nn as nn
 _section_01 = import_module('01setup')
 DEVICE = _section_01.DEVICE
 
-
-# ## 10. Training
 # - Targets: one separation score per route family (vertical, break, short), shape (players, 3).
 # - Loss: balanced masked MSE. Each family counts equally, and only observed targets count.
 # - Early stopping uses a validation set carved out of the TRAINING players, never the test fold.
 
 
-# ---------- target scaling (fit on training players only) ----------
-
+# scaling on training players
 def fit_target_scaler(y, mask, train):
-    """Mean and std of each family's target, computed from training players that have that target."""
+    """Mean and std of each family's target, computed from training players that have that target.
+    Needed because we can't precompute values, since its dependent on train splits to prevent data leakage"""
     mean = np.zeros(y.shape[1])
     std = np.ones(y.shape[1])
     for f in range(y.shape[1]):
         seen = train[mask[train, f]]          # training players with a target for family f
-        if len(seen) < 2:
-            raise ValueError(f"Not enough training targets for family {f}")
         mean[f] = y[seen, f].mean()
-        std[f] = max(y[seen, f].std(), 1e-6)  # avoid dividing by zero
+        std[f] = max(y[seen, f].std(), 1e-6)  # covers for div by 0 error
     return mean, std
 
 
@@ -38,27 +34,21 @@ def unscale_targets(z, mean, std):
     return z * std + mean
 
 
-# ---------- loss ----------
-
-def balanced_masked_mse(pred, y, ym, w=None):
+def balanced_masked_mse(pred, y, ym):
     """Mean squared error over observed targets, averaged per family so each family counts equally.
     ym: 1 where a target exists, 0 where it is missing.
-    w:  optional per-cell weights (for example sqrt of route count); None means all equal.
-    Returns None if the batch has no observed targets."""
-    m = ym if w is None else ym * w
-    total = m.sum(dim=0)                       # total weight per family
+    Returns None if the batch has no observed targets.
+
+    AI ASSISTANCE: helped correctly apply mask to loss consideration, generated code for balancing loss between families on account of different amounts of data"""
+    total = ym.sum(dim=0)
     seen = total > 0
     if not seen.any():
         return None
-    per_family = (((pred - y) ** 2) * m).sum(dim=0) / total.clamp(min=1e-8)
+    per_family = (((pred - y) ** 2) * ym).sum(dim=0) / total.clamp(min=1e-8)
     return per_family[seen].mean()
-
-
-# ---------- helpers ----------
 
 def to_dev(b):
     return {k: v.to(DEVICE) for k, v in b.items()}
-
 
 @torch.no_grad()
 def predict(model, dl):
@@ -67,20 +57,21 @@ def predict(model, dl):
 
 
 @torch.no_grad()
-def eval_loss(model, dl):
+def eval_loss(model, dataloader):
     """Validation loss with the same rule as training: per-family mean over the whole validation set."""
     model.eval()
     num = 0
     den = 0
-    for b in dl:
-        b = to_dev(b)
-        m = b["ym"] if "w" not in b else b["ym"] * b["w"]
-        num = num + (((model(b) - b["y"]) ** 2) * m).sum(dim=0)
-        den = den + m.sum(dim=0)
-    seen = den > 0
-    if not seen.any():
-        raise ValueError("Validation set has no observed targets")
-    return (num[seen] / den[seen]).mean().item()
+    for batch in dataloader:
+        batch = to_dev(batch)
+        mask = batch["ym"]
+        num = num + (((model(batch) - batch["y"]) ** 2) * mask).sum(dim=0)
+        den = den + mask.sum(dim=0)
+
+    families_with_targets = den > 0
+    if not families_with_targets.any():
+        raise ValueError("Data loader has no observed targets")
+    return (num[families_with_targets] / den[families_with_targets]).mean().item()
 
 
 # ---------- training loop ----------
@@ -89,18 +80,18 @@ def fit(model, train_dl, val_dl, cfg):
     """Train with early stopping and return comparable train/validation epoch losses."""
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"])
     best, best_state, best_epoch, best_train_loss, bad = float("inf"), None, 0, float("nan"), 0
-    history = []
+    history = [] # added history logging for inspection to see if more epochs were needed
     stop_reason = "epoch_limit"
     for epoch in range(1, cfg["epochs"] + 1):
         model.train()
-        for b in train_dl:
-            b = to_dev(b)
+        for batch in train_dl:
+            batch = to_dev(batch)
             opt.zero_grad()
-            loss = balanced_masked_mse(model(b), b["y"], b["ym"], b.get("w"))
-            if loss is None:                   # no targets in this batch
+            loss = balanced_masked_mse(model(batch), batch["y"], batch["ym"])
+            if loss is None:     # no targets in this batch
                 continue
             loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0) # AI recommended for stablity
             opt.step()
         train_loss = eval_loss(model, train_dl)
         validation_loss = eval_loss(model, val_dl)
@@ -120,6 +111,7 @@ def fit(model, train_dl, val_dl, cfg):
     if best_state is None:
         raise ValueError("Training did not find a finite best validation checkpoint")
     model.load_state_dict(best_state)
+    
     return dict(best_validation_loss=best, best_training_loss=best_train_loss,
                 best_epoch=best_epoch, epochs_run=len(history),
                 stop_reason=stop_reason, history=history)

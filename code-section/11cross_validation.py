@@ -1,7 +1,3 @@
-"""Player-grouped cross-validation through the shared evaluation harness.
-
-[AI-SCAFFOLD] AI-assisted implementation; see evaluation.py for fold logic.
-"""
 from importlib import import_module
 from pathlib import Path
 import pandas as pd

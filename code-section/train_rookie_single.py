@@ -51,7 +51,7 @@ class JoinedDataset(Dataset):
             drill=torch.tensor(self.p['rep_drill_ids'][start:end],dtype=torch.long),
             fam=torch.tensor(self.p['rep_family_ids'][start:end],dtype=torch.long),
             attrs=torch.empty(0),y=torch.tensor(self.y[i].reshape(-1)),
-            ym=torch.tensor(self.mask[i].reshape(-1),dtype=torch.float32),w=torch.ones(3))
+            ym=torch.tensor(self.mask[i].reshape(-1),dtype=torch.float32))
 
 
 def balanced_loss(pred,y,mask):
