@@ -5,7 +5,7 @@ from importlib import import_module
 from pathlib import Path
 from sklearn.model_selection import train_test_split
 
-from prepare_rookie_context import build_split_targets, prepare_rows
+targets = import_module('06targets')
 
 
 baseline_measurements = [
@@ -108,7 +108,7 @@ def train_baseline(wr_only_results, rookie_rows, route_families, min_routes=20,
     if len(train_indices) < 2:
         raise ValueError('At least two training players are required for fold-safe targets')
 
-    y, mask, _, _ = build_split_targets(
+    y, mask, _, _ = targets.build_split_targets(
         rookie_rows, ids, train_indices, route_families, min_routes=min_routes)
     if not mask[test_indices].any():
         raise ValueError('Test split has no eligible rookie targets')
@@ -185,7 +185,7 @@ def train_baseline(wr_only_results, rookie_rows, route_families, min_routes=20,
 def main():
     setup = import_module('01setup')
     load = import_module('02load_data')
-    rookie_rows = prepare_rows(load.play, load.players, load.games)
+    rookie_rows = targets.prepare_rows(load.play, load.players, load.games)
     train_baseline(load.results, rookie_rows, setup.ROUTE_FAMS,
                    min_routes=setup.MIN_ROUTES, seed=setup.SEED)
 

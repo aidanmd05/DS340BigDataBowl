@@ -1,4 +1,4 @@
-# ## 1. Setup and configuration
+# #1. Setup and configuration
 # Section for our configuration (CFG) and other tuneable values
 import random
 from pathlib import Path

@@ -1,4 +1,3 @@
-import argparse
 import hashlib
 import platform
 from importlib import import_module
@@ -11,13 +10,13 @@ import torch
 import scipy
 import sklearn
 import matplotlib
-from scipy.stats import spearmanr
 from sklearn.model_selection import KFold
 from torch.utils.data import DataLoader
 
-from prepare_rookie_context import build_split_targets, prepare_rows
+# The code that actually runs all of the setup code from prior files to make the datasets, train the model, and evaluate its performance
 
 setup = import_module('01setup')
+targets = import_module('06targets')
 
 OFFICIAL = ['forty', 'three_cone', 'short_shuttle', 'vertical', 'broad_jump',
             'combine_height', 'combine_weight']
@@ -30,18 +29,24 @@ FEATURE_SETS = {
 
 
 def build_model_variants(pooling_sweep=False):
+    '''Defines the models we are using, pooling_sweep = True means to do all 4 pooling types'''
     pools = POOLING_METHODS if pooling_sweep else ('mean',)
     return {
         f'{feature_set}_{pool}': {**feature_cfg, 'pool': pool}
-        for feature_set, feature_cfg in FEATURE_SETS.items()
+        for feature_set, feature_cfg in FEATURE_SETS.items() # LSTM only or LSTM w/ combine measurements
         for pool in pools
     }
 
 
 class FeatureScaler:
-    """Training medians, fixed missing flags, and training standardization.
+    """Processes optional official Combine/body attributes for addition after the LSTM part of the architecture.
+    Runs before the model but only adds to player vectors if its an LSTM + Combine measurements model type.
 
-    Completely missing training columns receive zero, with an explicit missing flag.
+    Fit on inner-training players: impute missing values with training medians,
+    append missingness indicators, and standardize the resulting features.
+
+    AI ASSISTANCE: defined impute, transform, and state, suggested defining the set of functions into a class.
+    Used AI to make sure additional information mapped correctly with the LSTM vector outputs
     """
     def fit(self, x):
         x = np.asarray(x, dtype=float)
@@ -64,25 +69,17 @@ class FeatureScaler:
 
 
 def official_features(ids, results, players):
-    if results['nfl_id'].duplicated().any() or players['nfl_id'].duplicated().any():
-        raise ValueError('Expected one results/player row per nfl_id')
+    """Align combine measurements and draft pick with nfl_ids"""
     a = results.set_index('nfl_id').reindex(ids)[OFFICIAL].to_numpy(dtype=float)
     pick = players.set_index('nfl_id').reindex(ids)[['draft_overall_pick']].to_numpy(dtype=float)
     return a, pick
 
 
-def make_splits(years, cfg, mode):
+def make_splits(years, cfg):
+    """Split using k-folds, number defined by n-folds in the config from setup.
+    AI ASSISTANCE: Updated and hardened basic k-folds holdout structure written from prior class notes"""
     n = len(years)
-    if mode == 'kfold':
-        if not 2 <= cfg['n_folds'] <= n:
-            raise ValueError('n_folds must be between 2 and the cohort size')
-        outer = KFold(cfg['n_folds'], shuffle=True, random_state=setup.SEED).split(np.arange(n))
-    elif mode == 'draft_class':
-        if pd.isna(years).any() or len(np.unique(years)) < 2:
-            raise ValueError('Draft-class evaluation requires at least two known classes')
-        outer = [(np.flatnonzero(years != y), np.flatnonzero(years == y)) for y in np.unique(years)]
-    else:
-        raise ValueError(mode)
+    outer = KFold(cfg['n_folds'], shuffle=True, random_state=setup.SEED).split(np.arange(n))
     folds = []
     for fold, (tr, te) in enumerate(outer):
         if len(tr) < 3:
@@ -91,30 +88,6 @@ def make_splits(years, cfg, mode):
         nv = max(1, int(np.ceil(len(tr) * .15)))
         folds.append((tr, te, perm[nv:], perm[:nv]))
     return folds
-
-
-def adjusted_targets(play, ids, training_ids, cfg, target_module):
-    """Remove route-type means fitted on inner-train players, shared by every model.
-
-    For a route unseen in training, use its training family mean; never use test outcomes.
-    If the entire family is absent in training, fail with an actionable error.
-    """
-    p = play[play['nfl_id'].isin(training_ids)].dropna(subset=[setup.SEP_COL, 'route_ran']).copy()
-    p = p[np.isfinite(p[setup.SEP_COL])].copy()
-    p['family'] = p['route_ran'].map(setup.ROUTE_FAMILY)
-    p = p.dropna(subset=['family'])
-    means = p.groupby('route_ran')[setup.SEP_COL].mean().to_dict()
-    fam_means = p.groupby('family')[setup.SEP_COL].mean().to_dict()
-    fallback = []
-    for route, family in setup.ROUTE_FAMILY.items():
-        if route not in means:
-            if family not in fam_means:
-                raise ValueError(f'No training outcomes for family {family}; reduce folds or target threshold')
-            means[route] = fam_means[family]
-            fallback.append(route)
-    targets = target_module.build_targets(play, ids, cfg, means)
-    arrays = [np.stack([targets[pid][k] for pid in ids]) for k in range(3)]
-    return (*arrays, {'route_means': means, 'fallback_routes': fallback})
 
 
 def rookie_player_table(reps, roster_ids, min_route_reps):
@@ -143,8 +116,6 @@ def score_rookie(pred, y, mask):
         rows.append(dict(family=family, target=ROOKIE_METRICS[0], n=int(valid.sum()),
             mae=float(np.abs(actual - predicted).mean()) if len(actual) else np.nan,
             rmse=float(np.sqrt(np.mean((actual - predicted) ** 2))) if len(actual) else np.nan,
-            spearman=(float(spearmanr(predicted, actual).statistic)
-                      if len(actual) >= 2 and np.ptp(actual) > 0 and np.ptp(predicted) > 0 else np.nan),
             r2=(float(1 - ((actual - predicted) ** 2).sum() / total) if total > 0 else np.nan)))
     return pd.DataFrame(rows)
 
@@ -160,7 +131,7 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
             samples[name].append(score_rookie(pred[indices], y[indices], mask[indices]))
 
     rows = []
-    metric_names = ['mae', 'rmse', 'spearman', 'r2']
+    metric_names = ['mae', 'rmse', 'r2']
     for name, table in point.items():
         for row_idx, result in table.iterrows():
             for metric in metric_names:
@@ -200,37 +171,35 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
     return pd.DataFrame(rows)
 
 
-def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, out,
+def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, fold_dir,
                    label, seed_index, target_mean, target_std):
+    """The function that actually orchestrates all of the data creation, model creation, and training code defined in other files
+    One invocation equals the orchestration of one model, fold, and seed.
+    
+    AI ASSISTANCE: Set up history saving so we can inspect the progress of models and determine if more epochs will help"""
+
     data = import_module('08dataset_and_batching')
     models = import_module('09model')
     train = import_module('10training')
     seed = setup.SEED + 100 * fold + seed_index
     setup.set_seed(seed)
+    # Process the combine measureable data
     scaler = FeatureScaler().fit(attrs[inner])
     z = scaler.transform(attrs)
     scalers = data.fit_scalers([ids[i] for i in inner], by_player, z[inner])
+    # get the DataLoader that PyTorch likes from PlayerDataset
     def loader(idx, shuffle=False):
         return DataLoader(data.PlayerDataset(idx, ids, by_player, z, y, mask, scalers),
                           batch_size=cfg['batch_size'], shuffle=shuffle, collate_fn=data.collate)
+    # Define the models
     model = models.PlayerModel(by_player[ids[0]][0]['x'].shape[1],
                                len(import_module('05rep_tensors').DRILL_IDS), z.shape[1],
                                y.shape[1], cfg).to(setup.DEVICE)
     fit_result = train.fit(model, loader(inner, True), loader(val), cfg)
     pred = train.predict(model, loader(test))
-    stem = out / f'{label}_fold{fold}_seed{seed_index}'
-    torch.save(model.state_dict(), str(stem) + '.pt')
+    stem = fold_dir / f'{label}_seed{seed_index}'
     pd.DataFrame(fit_result['history']).to_csv(
         str(stem) + '_training_history.csv', index=False)
-    state = dict(seed=seed, validation_loss=fit_result['best_validation_loss'],
-                 best_validation_loss=fit_result['best_validation_loss'],
-                 best_training_loss=fit_result['best_training_loss'],
-                 best_epoch=fit_result['best_epoch'], epochs_run=fit_result['epochs_run'],
-                 stop_reason=fit_result['stop_reason'], attributes=scaler.state(),
-                 channel_mean=scalers[0].tolist(), channel_std=scalers[1].tolist(),
-                 attr_mean=scalers[2].tolist(), attr_std=scalers[3].tolist())
-    state['targets'] = {'mean': target_mean.tolist(), 'std': target_std.tolist()}
-    Path(str(stem) + '_preprocessing.json').write_text(json.dumps(state, indent=2))
     # Evaluate a single held-out player at a time to preserve rep identity and discard padding queries.
     attention = []
     model.eval()
@@ -246,13 +215,30 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
                     attention.append(dict(nfl_id=ids[j], event_id=rep['event_id'],
                                           drill_id=rep['drill_id'], weight=float(weight)))
         pd.DataFrame(attention).to_csv(str(stem) + '_pool_weights.csv', index=False)
-    training_info = {key:state[key] for key in (
-        'seed', 'best_validation_loss', 'best_training_loss', 'best_epoch',
-        'epochs_run', 'stop_reason')}
+    training_info = dict(
+        seed=seed,
+        best_validation_loss=fit_result['best_validation_loss'],
+        best_training_loss=fit_result['best_training_loss'],
+        best_epoch=fit_result['best_epoch'],
+        epochs_run=fit_result['epochs_run'],
+        stop_reason=fit_result['stop_reason'])
     return train.unscale_targets(pred, target_mean, target_std), training_info
 
 
-def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
+def run_evaluation(cfg, output, ablations=False, n_boot=500):
+    """Orchestrates the full run using code defined previously.
+
+    - builds the eligible player cohort and fold-specific targets 
+    - trains each feature/pooling variant for every fold and seed 
+    - combines predictions from the outer test folds to calculate family-level scores/bootstraps intervals
+
+    Returns a dataframe that is used for analysis and visualization
+
+    AI ASSISTANCE: First draft done by hand, then worked collaboratively, AI primarily used for: 
+    - hardening 
+    - fixing piping issues when pulling in code from other files
+    - navigating errors when dealing with kfolds and masks
+    """
     cfg = {**setup.CFG, 'min_routes_per_family':setup.MIN_ROUTES,
            'min_reps_per_player':setup.MIN_ROUTE_REPS,
            'prior_routes':100, 'prior_players':15, **cfg}
@@ -262,20 +248,24 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     if (output / 'config.json').exists():
-        raise FileExistsError(f'{output} already has a run; choose a new --output directory')
+        raise FileExistsError(f'{output} already has a run; choose a new --output directory') # AI ASSISTANCE: hardened folder/file creation
+    analysis_dir = output / 'analysis'
+    folds_dir = output / 'folds'
+    analysis_dir.mkdir()
+    folds_dir.mkdir()
     all_reps = repmod.build_reps(import_module('04cleaning_and_kinematics').wr_trk,
                                 cfg['T'], cfg['channels'])
+    # Start with players meeting the route-rep minimum; ablations use a family-complete cohort.
     ids, by_player = rookie_player_table(
         all_reps, load.players.nfl_id, cfg['min_reps_per_player'])
-    if not ids:
-        raise ValueError('No players have enough usable route-drill reps')
     if ablations or cfg.get('require_all_families', False):
         cfg['require_all_families'] = True
         ids = [pid for pid in ids if {r['family_id'] for r in by_player[pid]} == set(setup.FAMILY_ID.values())]
     ids = sorted(ids)
     if not ids:
         raise ValueError('No eligible players after matching drill families')
-    context_rows = prepare_rows(load.play, load.players, load.games)
+    # Keep raw rows so rookie targets can be rebuilt using each fold's training players.
+    context_rows = targets.prepare_rows(load.play, load.players, load.games)
     # Save a reproducible visual check of the rebuilt, unstandardized reps.
     fig = repmod.plot_reps_per_family(all_reps, channels=cfg['channels'])
     fig.savefig(output / 'rep_traces.png', dpi=160, bbox_inches='tight')
@@ -283,8 +273,8 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
     plt.close(fig)
     a, pick = official_features(ids, load.results, load.players)
     years = load.results.set_index('nfl_id').loc[ids, 'draft_year'].to_numpy()
-    folds = make_splits(years, cfg, mode)
-    config = dict(cfg=cfg, mode=mode, seed=setup.SEED, ablations=ablations,
+    folds = make_splits(years, cfg)
+    config = dict(cfg=cfg, mode='kfold', seed=setup.SEED, ablations=ablations,
                   bootstrap=n_boot, official_columns=OFFICIAL,
                   route_families=setup.ROUTE_FAMS, drill_ids=repmod.DRILL_IDS,
                   targets=ROOKIE_METRICS,
@@ -299,27 +289,32 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
                       hashlib.sha256(p.read_bytes()).hexdigest()
                       for p in [*load.WR_FILES.values(), load.GAMES_PATH]})
     (output / 'config.json').write_text(json.dumps(config, indent=2))
-    pd.DataFrame(dict(nfl_id=ids, draft_year=years)).to_csv(output / 'cohort.csv', index=False)
-    split_rows = []
-    for fold, (tr, te, inner, val) in enumerate(folds):
-        for role, indices in [('train', inner), ('validation', val), ('test', te)]:
-            split_rows.extend(dict(fold=fold, nfl_id=ids[i], role=role) for i in indices)
-    pd.DataFrame(split_rows).to_csv(output / 'folds.csv', index=False)
+    pd.DataFrame(dict(nfl_id=ids, draft_year=years)).to_csv(
+        analysis_dir / 'cohort.csv', index=False)
+
     shape = (len(ids), len(setup.ROUTE_FAMS))
     variants = build_model_variants(pooling_sweep=ablations)
     config['model_variants'] = variants
     (output / 'config.json').write_text(json.dumps(config, indent=2))
+
+    # Fill each player's prediction only when they are in that fold's held-out test set.
     predictions = {name:np.full(shape, np.nan, dtype=np.float32) for name in variants}
     seed_predictions = {name:np.full((cfg['n_seeds'], *shape), np.nan, dtype=np.float32)
                         for name in variants}
     y_oof = np.zeros(shape, dtype=np.float32)
     mask_oof = np.zeros(shape, dtype=bool)
     count_oof = np.zeros(shape, dtype=np.int32)
-    fold_states = []
-    training_diagnostics = []
     for fold, (tr, te, inner, val) in enumerate(folds):
+        fold_dir = folds_dir / f'fold_{fold + 1:02d}'
+        fold_dir.mkdir()
+        split_rows = []
+        for role, indices in [('train', inner), ('validation', val), ('test', te)]:
+            split_rows.extend(dict(nfl_id=ids[i], role=role) for i in indices)
+        pd.DataFrame(split_rows).to_csv(fold_dir / 'membership.csv', index=False)
+        training_diagnostics = []
         print(f'Evaluation fold {fold + 1}/{len(folds)}: {len(tr)} train, {len(te)} test', flush=True)
-        y, mask, counts, reference = build_split_targets(
+        # Fit target references and target scaling on inner-training players only.
+        y, mask, counts, reference = targets.build_split_targets(
             context_rows, ids, inner, setup.ROUTE_FAMS,
             min_routes=cfg['min_routes_per_family'],
             prior_routes=cfg['prior_routes'], prior_players=cfg['prior_players'])
@@ -331,20 +326,25 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
         y_oof[te], mask_oof[te], count_oof[te] = y[te], mask[te], counts[te]
         state = dict(fold=fold,
                      target_scaler={'mean': target_mean.tolist(), 'std': target_std.tolist()})
-        reference.bucket_table().to_csv(output / f'rookie_context_fold{fold}.csv', index=False)
+        reference.bucket_table().to_csv(fold_dir / 'rookie_context.csv', index=False)
+        # Compare every variant and seed on this fold's same splits and target values.
         for name, override in variants.items():
             local_cfg = {**cfg, **override}
             for seed in range(cfg['n_seeds']):
+                # neural_predict trains one model/seed and returns predictions for this test fold.
                 seed_predictions[name][seed, te], training_info = neural_predict(
                     local_cfg, ids, by_player, a, flat_scaled_y, flat_mask,
-                    inner, val, te, fold, output, name, seed, target_mean, target_std)
+                    inner, val, te, fold, fold_dir, name, seed, target_mean, target_std)
                 training_diagnostics.append(dict(model=name, fold=fold, seed_index=seed,
                                                  **training_info))
             predictions[name][te] = seed_predictions[name][:, te].mean(axis=0)
-        fold_states.append(state)
-        (output / 'fold_preprocessing.json').write_text(json.dumps(fold_states, indent=2))
-        np.savez_compressed(output / 'checkpoint.npz', y=y_oof, mask=mask_oof,
+        pd.DataFrame(training_diagnostics).to_csv(
+            fold_dir / 'training_diagnostics.csv', index=False)
+        (fold_dir / 'preprocessing.json').write_text(json.dumps(state, indent=2))
+        # Preserve completed OOF predictions in case a later fold fails.
+        np.savez_compressed(analysis_dir / 'checkpoint.npz', y=y_oof, mask=mask_oof,
                             counts=count_oof, **predictions)
+    # All outer-test predictions are now stitched together; score models on these OOF results.
     for name, pred in predictions.items():
         table = pd.DataFrame(dict(nfl_id=ids))
         for family_idx, family in enumerate(setup.ROUTE_FAMS):
@@ -353,11 +353,9 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
             table[f'{prefix}_target'] = y_oof[:, family_idx]
             table[f'{prefix}_valid'] = mask_oof[:, family_idx]
             table[f'{prefix}_support_count'] = count_oof[:, family_idx]
-        table.to_csv(output / f'{name}_oof.csv', index=False)
+        table.to_csv(analysis_dir / f'{name}_oof.csv', index=False)
     for name, pred in seed_predictions.items():
-        np.save(output / f'{name}_seed_oof.npy', pred)
-    pd.DataFrame(training_diagnostics).to_csv(
-        output / 'training_diagnostics.csv', index=False)
+        np.save(analysis_dir / f'{name}_seed_oof.npy', pred)
     metrics = rookie_intervals(predictions, y_oof, mask_oof, n_boot)
     metrics.to_csv(output / 'metrics.csv', index=False)
     seed_metrics = []
@@ -368,14 +366,17 @@ def run_evaluation(cfg, output, mode='kfold', ablations=False, n_boot=500):
             table.insert(0, 'model', name)
             seed_metrics.append(table)
     if seed_metrics:
-        pd.concat(seed_metrics).to_csv(output / 'seed_metrics.csv', index=False)
-    interpretation(predictions, y_oof, mask_oof, count_oof, ids, pick, a, metrics, output)
+        pd.concat(seed_metrics).to_csv(analysis_dir / 'seed_metrics.csv', index=False)
+    interpretation(
+        predictions, y_oof, mask_oof, count_oof, ids, pick, a, metrics, output, analysis_dir)
     print(metrics.to_string(index=False))
     return metrics
 
 
-def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, output):
-    """Held-out residual tables and plots for each family and rookie target."""
+def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, output, analysis_dir):
+    """Write held-out residuals and the model R² comparison plot.
+
+    AI ASSISTANCE: built collaboratively with an agent to"""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -391,78 +392,94 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
                         target=y[i, family_idx], prediction=pred[i, family_idx],
                         residual=y[i, family_idx]-pred[i, family_idx]))
     residuals = pd.DataFrame(rows)
-    residuals.to_csv(output / 'residuals.csv', index=False)
-    compare = 'lstm_plus_combine_mean'
-    sequence_only = 'lstm_only_mean'
-    fig, axes = plt.subplots(1, len(setup.ROUTE_FAMS), figsize=(14, 5), squeeze=False)
-    for family_idx, family in enumerate(setup.ROUTE_FAMS):
-        ax = axes[0, family_idx]
-        valid = mask[:, family_idx]
-        ax.scatter(predictions[sequence_only][valid, family_idx],
-                   predictions[compare][valid, family_idx], s=20)
-        ax.set(title=f'{family}: {ROOKIE_METRICS[0]}',
-               xlabel=f'{sequence_only} OOF prediction', ylabel=f'{compare} OOF prediction')
-    fig.tight_layout()
-    fig.savefig(output / 'prediction_comparison.png', dpi=160)
-    plt.close(fig)
+    residuals.to_csv(analysis_dir / 'residuals.csv', index=False)
+    selected = metrics[(metrics['metric'] == 'r2') & ~metrics['comparison']]
+    pools = [name.rsplit('_', 1)[1] for name in selected['model'].unique()]
+    pools = [pool for pool in POOLING_METHODS if pool in pools]
+    pool_labels = {
+        'mean': 'Mean',
+        'max': 'Max',
+        'weighted': 'Weighted',
+        'attention': 'Self-attention',
+    }
+    pool_colors = {
+        'mean': '#0072B2',
+        'max': '#E69F00',
+        'weighted': '#009E73',
+        'attention': '#CC79A7',
+    }
+    feature_labels = {
+        'lstm_only': 'LSTM only',
+        'lstm_plus_combine': 'LSTM + Combine results',
+    }
+    families = setup.ROUTE_FAMS
+    family_stride = 1.2
+    feature_gap = 1.0
+    feature_width = len(families) * family_stride
+    pool_offsets = (np.linspace(-0.3, 0.3, len(pools)) if len(pools) > 1
+                    else np.zeros(len(pools)))
+    feature_centers = {}
+    for feature_index, feature_set in enumerate(FEATURE_SETS):
+        start = feature_index * (feature_width + feature_gap)
+        feature_centers[feature_set] = [
+            start + family_index * family_stride
+            for family_index in range(len(families))
+        ]
 
-    fig, axes = plt.subplots(len(setup.ROUTE_FAMS), 2, figsize=(11, 4 * len(setup.ROUTE_FAMS)), squeeze=False)
-    for family_idx, family in enumerate(setup.ROUTE_FAMS):
-        subset = residuals[(residuals['model'] == compare)
-                           & (residuals['family'] == family)]
-        for ax, column in zip(axes[family_idx], ['draft_pick', 'separation_support_count']):
-            ax.scatter(subset[column], subset['residual'], s=16, alpha=.7)
-            ax.axhline(0, color='gray', lw=.6)
-            ax.set(xlabel=column, ylabel=f'{family} {ROOKIE_METRICS[0]}: residual')
-    fig.suptitle(f'{compare}: held-out residuals')
-    fig.tight_layout()
-    fig.savefig(output / 'residual_diagnostics.png', dpi=160)
-    plt.close(fig)
+    fig, ax = plt.subplots(figsize=(13, 6))
+    added_legend_labels = set()
+    for feature_set, centers in feature_centers.items():
+        for family_index, family in enumerate(families):
+            for pool_index, pool in enumerate(pools):
+                model_name = f'{feature_set}_{pool}'
+                row = selected[
+                    (selected['model'] == model_name) & (selected['family'] == family)]
+                if row.empty:
+                    continue
+                result = row.iloc[0]
+                position = centers[family_index] + pool_offsets[pool_index]
+                color = pool_colors[pool]
+                label = pool_labels[pool] if pool not in added_legend_labels else '_nolegend_'
+                ax.scatter(position, result['value'], color=color, s=32, label=label, zorder=3)
+                ax.vlines(position, result['ci_low'], result['ci_high'],
+                          color=color, alpha=.75, linewidth=1.2, zorder=2)
+                added_legend_labels.add(pool)
 
-    fig, axes = plt.subplots(1, 2, figsize=(15, 6), squeeze=False)
-    for metric, ax in zip(['spearman', 'r2'], axes[0]):
-        selected = metrics[(metrics['metric'] == metric)
-                           & ~metrics['comparison']]
-        labels = [f'{r.model}/{r.family}/{r.target}' for r in selected.itertuples()]
-        positions = np.arange(len(selected))
-        ax.scatter(positions, selected['value'], s=16)
-        ax.vlines(positions, selected['ci_low'], selected['ci_high'], alpha=.5)
-        ax.axhline(0, color='gray', lw=.6)
-        ax.set(title=f'{metric}: player-bootstrap 95% intervals', xticks=positions)
-        ax.set_xticklabels(labels, rotation=90, fontsize=6)
-    fig.tight_layout()
+    ax.axhline(0, color='gray', lw=.6)
+    block_edges = {}
+    for feature_set, centers in feature_centers.items():
+        start, end = centers[0] - .45, centers[-1] + .45
+        block_edges[feature_set] = (start, end)
+        bracket_y = -.24
+        bracket_transform = ax.get_xaxis_transform()
+        ax.plot([start, end], [bracket_y, bracket_y], color='black', lw=.8,
+                transform=bracket_transform, clip_on=False)
+        ax.plot([start, start], [bracket_y, bracket_y + .035], color='black', lw=.8,
+                transform=bracket_transform, clip_on=False)
+        ax.plot([end, end], [bracket_y, bracket_y + .035], color='black', lw=.8,
+                transform=bracket_transform, clip_on=False)
+        ax.text((start + end) / 2, bracket_y - .045, feature_labels[feature_set],
+                ha='center', va='top', transform=bracket_transform)
+
+    feature_separator = (block_edges['lstm_only'][1] + block_edges['lstm_plus_combine'][0]) / 2
+    ax.axvline(feature_separator, color='#666666', linestyle=':', linewidth=1.2)
+    tick_positions = [
+        center
+        for centers in feature_centers.values()
+        for center in centers
+    ]
+    tick_labels = [family.replace('_', ' ').title()
+                   for _ in feature_centers for family in families]
+    ax.set_xticks(tick_positions)
+    ax.set_xticklabels(tick_labels)
+    ax.tick_params(axis='x', length=0, pad=6)
+    ax.set_xlim(block_edges['lstm_only'][0] - .1, block_edges['lstm_plus_combine'][1] + .1)
+    ax.set_ylabel('R²')
+    ax.set_title('R² by route family (player-bootstrap 95% intervals)')
+    fig.subplots_adjust(left=.08, right=.82, bottom=.36, top=.9)
+    if added_legend_labels:
+        ax.legend(title='Pooling method', loc='upper left', bbox_to_anchor=(1.02, 1))
     fig.savefig(output / 'model_comparison.png', dpi=160)
     plt.close(fig)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'outputs' / 'evaluation')
-    parser.add_argument('--ablations', action='store_true',
-                        help='Run all four pooling methods for both LSTM feature sets')
-    parser.add_argument('--require-all-families', action='store_true', help='Restrict every model to a matched family-complete cohort')
-    parser.add_argument('--mode', choices=['kfold', 'draft_class'], default='kfold')
-    parser.add_argument('--folds', type=int, default=setup.CFG['n_folds'])
-    parser.add_argument('--epochs', type=int, default=setup.CFG['epochs'])
-    parser.add_argument('--seeds', type=int, default=setup.CFG['n_seeds'])
-    parser.add_argument('--bootstrap', type=int, default=500)
-    parser.add_argument('--min-routes', type=int, default=setup.MIN_ROUTES)
-    parser.add_argument('--min-route-reps', type=int, default=setup.MIN_ROUTE_REPS)
-    parser.add_argument('--prior-routes', type=int, default=100)
-    parser.add_argument('--prior-players', type=int, default=15)
-    parser.add_argument('--timesteps', type=int, default=setup.CFG['T'])
-    args = parser.parse_args(argv)
-    if min(args.epochs, args.seeds, args.min_routes, args.min_route_reps,
-           args.prior_routes, args.prior_players) < 1 or args.bootstrap < 0:
-        parser.error('epochs, seeds, thresholds and context priors must be positive; bootstrap must be nonnegative')
-    cfg = {**setup.CFG, 'epochs':args.epochs, 'n_seeds':args.seeds, 'n_folds':args.folds,
-           'min_routes_per_family':args.min_routes, 'min_reps_per_player':args.min_route_reps,
-           'prior_routes':args.prior_routes, 'prior_players':args.prior_players,
-           'T':args.timesteps, 'require_all_families':args.require_all_families}
-    # Small LSTMs are much faster without CPU thread oversubscription.
-    torch.set_num_threads(1)
-    run_evaluation(cfg, args.output, args.mode, args.ablations, args.bootstrap)
-
-
-if __name__ == '__main__':
-    main()

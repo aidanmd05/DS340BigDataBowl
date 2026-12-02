@@ -53,10 +53,10 @@ def find_segment(rep_df, family):
 # Build stable integer id for every canonical drill name (used for the drill embedding)
 DRILL_IDS = {d: i for i, d in enumerate(sorted(wr_trk["drill_name"].unique()))}
 
-def build_reps(df):
+def build_reps(df, T=None, channels=None):
     """One dict per usable rep: x (T, C+1), drill_id, family_id, nfl_id, draft_year."""
-    T = CFG["T"]
-    channels = CFG["channels"]
+    T = CFG["T"] if T is None else T
+    channels = CFG["channels"] if channels is None else channels
     reps = []
     for (event_id, nfl_id), rep in df.groupby(KEYS):
         rep = rep.sort_values("time")

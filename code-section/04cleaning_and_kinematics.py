@@ -1,5 +1,4 @@
 from importlib import import_module
-from pipeline_display import display
 import numpy as np
 
 _section_01 = import_module('01setup')
