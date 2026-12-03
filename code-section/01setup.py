@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-SEED = 2026
+SEED = 0
 def set_seed(s):
     random.seed(s); np.random.seed(s); torch.manual_seed(s)
 set_seed(SEED)

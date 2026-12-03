@@ -168,6 +168,10 @@ def train_baseline(wr_only_results, rookie_rows, route_families, min_routes=20,
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.scatter(positions, values, s=24)
     ax.vlines(positions, low, high, alpha=.5)
+    for position, value in zip(positions, values):
+        if np.isfinite(value):
+            ax.annotate(f'{value:.3f}', (position, value), xytext=(0, 7),
+                        textcoords='offset points', ha='center', va='bottom')
     ax.axhline(0, color='gray', lw=.6)
     ax.set(title='Combine-only dense baseline: test R2 (player-bootstrap 95% intervals)',
            ylabel='R2', xticks=positions)
