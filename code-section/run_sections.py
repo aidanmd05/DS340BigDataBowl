@@ -23,8 +23,8 @@ from pathlib import Path
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--evaluate", choices=["neural", "ablations"],
-                         help="Run cross-validation: mean-pooling models or the full pooling sweep.")
+    actions.add_argument("--evaluate", choices=["neural", "ablations", "all-combine-scores"],
+                         help="Run the neural comparison, pooling sweep, or all-scores comparison.")
     actions.add_argument("--through", type=int, choices=range(1, 15),
                         help="Last numbered section to import (default: all sections).")
     parser.add_argument("--output", type=Path,
@@ -80,7 +80,8 @@ def main(argv=None):
         # Avoid CPU thread oversubscription for these small LSTMs.
         torch.set_num_threads(1)
         return run_evaluation(
-            cfg, output, ablations=args.evaluate == "ablations", n_boot=bootstrap)
+            cfg, output, ablations=args.evaluate == "ablations", n_boot=bootstrap,
+            all_combine_scores=args.evaluate == "all-combine-scores")
 
     model_options = (
         args.output, args.folds, args.epochs, args.seeds, args.bootstrap,

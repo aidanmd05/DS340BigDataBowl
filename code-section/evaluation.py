@@ -20,6 +20,8 @@ targets = import_module('06targets')
 
 OFFICIAL = ['forty', 'three_cone', 'short_shuttle', 'vertical', 'broad_jump',
             'combine_height', 'combine_weight']
+EXTRA_OFFICIAL_SCORES = ['ten_yd_split', 'bench_reps']
+EXTENDED_FEATURE_SET = 'lstm_plus_all_combine_scores'
 ROOKIE_METRICS = ['separation_z']
 POOLING_METHODS = ('mean', 'max', 'weighted', 'attention')
 FEATURE_SETS = {
@@ -28,12 +30,18 @@ FEATURE_SETS = {
 }
 
 
-def build_model_variants(pooling_sweep=False):
+def build_model_variants(pooling_sweep=False, all_combine_scores=False):
     '''Defines the models we are using, pooling_sweep = True means to do all 4 pooling types'''
     pools = POOLING_METHODS if pooling_sweep else ('mean',)
+    feature_sets = FEATURE_SETS
+    if all_combine_scores:
+        feature_sets = {
+            'lstm_plus_combine': FEATURE_SETS['lstm_plus_combine'],
+            EXTENDED_FEATURE_SET: {'use_attrs': True},
+        }
     return {
         f'{feature_set}_{pool}': {**feature_cfg, 'pool': pool}
-        for feature_set, feature_cfg in FEATURE_SETS.items() # LSTM only or LSTM w/ combine measurements
+        for feature_set, feature_cfg in feature_sets.items()
         for pool in pools
     }
 
@@ -68,9 +76,9 @@ class FeatureScaler:
         return {k: getattr(self, k).tolist() for k in ['median', 'mean', 'std']}
 
 
-def official_features(ids, results, players):
+def official_features(ids, results, players, columns=OFFICIAL):
     """Align combine measurements and draft pick with nfl_ids"""
-    a = results.set_index('nfl_id').reindex(ids)[OFFICIAL].to_numpy(dtype=float)
+    a = results.set_index('nfl_id').reindex(ids)[columns].to_numpy(dtype=float)
     pick = players.set_index('nfl_id').reindex(ids)[['draft_overall_pick']].to_numpy(dtype=float)
     return a, pick
 
@@ -148,7 +156,10 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
         plain, augmented = f'lstm_only_{pool}', f'lstm_plus_combine_{pool}'
         if plain in available and augmented in available:
             comparisons.append((augmented, plain))
-    for feature_set in FEATURE_SETS:
+        extended = f'{EXTENDED_FEATURE_SET}_{pool}'
+        if extended in available and augmented in available:
+            comparisons.append((extended, augmented))
+    for feature_set in dict.fromkeys(name.rsplit('_', 1)[0] for name in predictions):
         mean_name = f'{feature_set}_mean'
         if mean_name in available:
             comparisons.extend((f'{feature_set}_{pool}', mean_name)
@@ -225,7 +236,7 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
     return train.unscale_targets(pred, target_mean, target_std), training_info
 
 
-def run_evaluation(cfg, output, ablations=False, n_boot=500):
+def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=False):
     """Orchestrates the full run using code defined previously.
 
     - builds the eligible player cohort and fold-specific targets 
@@ -271,11 +282,12 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500):
     fig.savefig(output / 'rep_traces.png', dpi=160, bbox_inches='tight')
     import matplotlib.pyplot as plt
     plt.close(fig)
-    a, pick = official_features(ids, load.results, load.players)
+    columns = OFFICIAL + EXTRA_OFFICIAL_SCORES if all_combine_scores else OFFICIAL
+    a, pick = official_features(ids, load.results, load.players, columns)
     years = load.results.set_index('nfl_id').loc[ids, 'draft_year'].to_numpy()
     folds = make_splits(years, cfg)
     config = dict(cfg=cfg, mode='kfold', seed=setup.SEED, ablations=ablations,
-                  bootstrap=n_boot, official_columns=OFFICIAL,
+                  bootstrap=n_boot, official_columns=columns,
                   route_families=setup.ROUTE_FAMS, drill_ids=repmod.DRILL_IDS,
                   targets=ROOKIE_METRICS,
                   target_definition='fold-safe rookie separation z-score',
@@ -293,8 +305,16 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500):
         analysis_dir / 'cohort.csv', index=False)
 
     shape = (len(ids), len(setup.ROUTE_FAMS))
-    variants = build_model_variants(pooling_sweep=ablations)
+    variants = build_model_variants(pooling_sweep=ablations, all_combine_scores=all_combine_scores)
     config['model_variants'] = variants
+    config['official_columns_by_model'] = {
+        name: (columns if name.startswith(EXTENDED_FEATURE_SET) else OFFICIAL)
+        if variant['use_attrs'] else [] for name, variant in variants.items()
+    }
+    attrs_by_model = {
+        name: a[:, :len(model_columns)]
+        for name, model_columns in config['official_columns_by_model'].items()
+    }
     (output / 'config.json').write_text(json.dumps(config, indent=2))
 
     # Fill each player's prediction only when they are in that fold's held-out test set.
@@ -330,10 +350,11 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500):
         # Compare every variant and seed on this fold's same splits and target values.
         for name, override in variants.items():
             local_cfg = {**cfg, **override}
+            model_attrs = attrs_by_model[name] if override['use_attrs'] else a[:, :len(OFFICIAL)]
             for seed in range(cfg['n_seeds']):
                 # neural_predict trains one model/seed and returns predictions for this test fold.
                 seed_predictions[name][seed, te], training_info = neural_predict(
-                    local_cfg, ids, by_player, a, flat_scaled_y, flat_mask,
+                    local_cfg, ids, by_player, model_attrs, flat_scaled_y, flat_mask,
                     inner, val, te, fold, fold_dir, name, seed, target_mean, target_std)
                 training_diagnostics.append(dict(model=name, fold=fold, seed_index=seed,
                                                  **training_info))
@@ -368,12 +389,12 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500):
     if seed_metrics:
         pd.concat(seed_metrics).to_csv(analysis_dir / 'seed_metrics.csv', index=False)
     interpretation(
-        predictions, y_oof, mask_oof, count_oof, ids, pick, a, metrics, output, analysis_dir)
+        predictions, y_oof, mask_oof, count_oof, ids, pick, attrs_by_model, metrics, output, analysis_dir)
     print(metrics.to_string(index=False))
     return metrics
 
 
-def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, output, analysis_dir):
+def interpretation(predictions, y, mask, counts, ids, pick, attrs_by_model, metrics, output, analysis_dir):
     """Write held-out residuals and the model R² comparison plot.
 
     AI ASSISTANCE: built collaboratively with an agent to"""
@@ -382,13 +403,14 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
     import matplotlib.pyplot as plt
     rows = []
     for name, pred in predictions.items():
+        missing_attributes = (~np.isfinite(attrs_by_model[name])).sum(axis=1)
         for i, pid in enumerate(ids):
             for family_idx, family in enumerate(setup.ROUTE_FAMS):
                 if mask[i, family_idx]:
                     rows.append(dict(model=name, nfl_id=pid, family=family,
                         target_name=ROOKIE_METRICS[0], draft_pick=pick[i, 0],
                         separation_support_count=int(counts[i, family_idx]),
-                        missing_attributes=int((~np.isfinite(attrs[i])).sum()),
+                        missing_attributes=int(missing_attributes[i]),
                         target=y[i, family_idx], prediction=pred[i, family_idx],
                         residual=y[i, family_idx]-pred[i, family_idx]))
     residuals = pd.DataFrame(rows)
@@ -411,6 +433,7 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
     feature_labels = {
         'lstm_only': 'LSTM only',
         'lstm_plus_combine': 'LSTM + Combine results',
+        EXTENDED_FEATURE_SET: 'LSTM + all official Combine scores',
     }
     families = setup.ROUTE_FAMS
     family_stride = 1.2
@@ -419,7 +442,9 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
     pool_offsets = (np.linspace(-0.3, 0.3, len(pools)) if len(pools) > 1
                     else np.zeros(len(pools)))
     feature_centers = {}
-    for feature_index, feature_set in enumerate(FEATURE_SETS):
+    plotted_sets = {model.rsplit('_', 1)[0] for model in selected['model']}
+    active_feature_sets = [name for name in feature_labels if name in plotted_sets]
+    for feature_index, feature_set in enumerate(active_feature_sets):
         start = feature_index * (feature_width + feature_gap)
         feature_centers[feature_set] = [
             start + family_index * family_stride
@@ -461,8 +486,9 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
         ax.text((start + end) / 2, bracket_y - .045, feature_labels[feature_set],
                 ha='center', va='top', transform=bracket_transform)
 
-    feature_separator = (block_edges['lstm_only'][1] + block_edges['lstm_plus_combine'][0]) / 2
-    ax.axvline(feature_separator, color='#666666', linestyle=':', linewidth=1.2)
+    for left, right in zip(active_feature_sets, active_feature_sets[1:]):
+        separator = (block_edges[left][1] + block_edges[right][0]) / 2
+        ax.axvline(separator, color='#666666', linestyle=':', linewidth=1.2)
     tick_positions = [
         center
         for centers in feature_centers.values()
@@ -473,7 +499,7 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs, metrics, outp
     ax.set_xticks(tick_positions)
     ax.set_xticklabels(tick_labels)
     ax.tick_params(axis='x', length=0, pad=6)
-    ax.set_xlim(block_edges['lstm_only'][0] - .1, block_edges['lstm_plus_combine'][1] + .1)
+    ax.set_xlim(block_edges[active_feature_sets[0]][0] - .1, block_edges[active_feature_sets[-1]][1] + .1)
     ax.set_ylabel('R²')
     ax.set_title('R² by route family (player-bootstrap 95% intervals)')
     fig.subplots_adjust(left=.08, right=.82, bottom=.36, top=.9)
