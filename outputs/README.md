@@ -51,5 +51,6 @@ reference for evaluation.
 
 Source CSVs stay in `data/`. The old evaluation code remains available, but running
 it explicitly would create a separate set of outputs using its configured targets.
-For the new-outcome training path, use `code-section/train_rookie_single.py`;
-see `lstm_single_run/README.md` for its saved results and limitations.
+For the current three-family empirical Bayes prediction vector, use
+`code-section/run_sections.py --evaluate neural --output outputs/empirical_bayes`.
+See [the pipeline guide](../code-section/README.md) for the evaluation contract.

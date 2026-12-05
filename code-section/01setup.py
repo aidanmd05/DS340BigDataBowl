@@ -1,6 +1,7 @@
 # #1. Setup and configuration
 # Section for our configuration (CFG) and other tuneable values
 import random
+from importlib import import_module
 from pathlib import Path
 import numpy as np
 import torch
@@ -19,14 +20,7 @@ SEP_COL = "separation_at_pass_forward" # We use a context-informed version of th
 MIN_ROUTES = 20        # min routes WITH a separation value per family to get a target
 MIN_ROUTE_REPS = 3     # min route-drill reps per WR
 
-# Source of truth for each route's family
-# FLAT and SCREEN are left out on purpose: they happen at or behind the line, so separation
-# at pass forward means something different there.
-ROUTE_FAMILY = {
-    "GO": "vertical", "POST": "vertical", "CORNER": "vertical", "WHEEL": "vertical",
-    "OUT": "break", "IN": "break", "CROSS": "break", "SLANT": "break", "ANGLE": "break",
-    "HITCH": "short",
-}
+ROUTE_FAMILY = import_module('06targets').ROUTE_FAMILY
 ROUTE_FAMS = sorted(set(ROUTE_FAMILY.values()))
 
 # Splitting drill types into route and sprint. Excluded shuttle & 3 cone drills because of sparse data

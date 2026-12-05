@@ -22,6 +22,8 @@ OFFICIAL = ['forty', 'three_cone', 'short_shuttle', 'vertical', 'broad_jump',
             'combine_height', 'combine_weight']
 EXTRA_OFFICIAL_SCORES = ['ten_yd_split', 'bench_reps']
 EXTENDED_FEATURE_SET = 'lstm_plus_all_combine_scores'
+COLLEGE_FEATURE_SET = 'lstm_plus_combine_and_college_production'
+COLLEGE_PRODUCTION = 'ngs_college_production_score'
 ROOKIE_METRICS = ['separation_z']
 POOLING_METHODS = ('mean', 'max', 'weighted', 'attention')
 FEATURE_SETS = {
@@ -30,11 +32,16 @@ FEATURE_SETS = {
 }
 
 
-def build_model_variants(pooling_sweep=False, all_combine_scores=False):
+def build_model_variants(pooling_sweep=False, all_combine_scores=False, college_production=False):
     '''Defines the models we are using, pooling_sweep = True means to do all 4 pooling types'''
     pools = POOLING_METHODS if pooling_sweep else ('mean',)
     feature_sets = FEATURE_SETS
-    if all_combine_scores:
+    if college_production:
+        feature_sets = {
+            EXTENDED_FEATURE_SET: {'use_attrs': True},
+            COLLEGE_FEATURE_SET: {'use_attrs': True},
+        }
+    elif all_combine_scores:
         feature_sets = {
             'lstm_plus_combine': FEATURE_SETS['lstm_plus_combine'],
             EXTENDED_FEATURE_SET: {'use_attrs': True},
@@ -159,6 +166,9 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
         extended = f'{EXTENDED_FEATURE_SET}_{pool}'
         if extended in available and augmented in available:
             comparisons.append((extended, augmented))
+        college = f'{COLLEGE_FEATURE_SET}_{pool}'
+        if college in available and extended in available:
+            comparisons.append((college, extended))
     for feature_set in dict.fromkeys(name.rsplit('_', 1)[0] for name in predictions):
         mean_name = f'{feature_set}_mean'
         if mean_name in available:
@@ -236,7 +246,8 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
     return train.unscale_targets(pred, target_mean, target_std), training_info
 
 
-def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=False):
+def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=False,
+                   college_production=False):
     """Orchestrates the full run using code defined previously.
 
     - builds the eligible player cohort and fold-specific targets 
@@ -252,7 +263,10 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     """
     cfg = {**setup.CFG, 'min_routes_per_family':setup.MIN_ROUTES,
            'min_reps_per_player':setup.MIN_ROUTE_REPS,
-           'prior_routes':100, 'prior_players':15, **cfg}
+           'prior_routes':100, 'prior_players':15, 'target':'empirical-bayes', **cfg}
+    if cfg['target'] != 'empirical-bayes':
+        raise ValueError('The prediction vector uses empirical-bayes separation')
+    matplotlib.use('Agg')
     load = import_module('02load_data')
     repmod = import_module('05rep_tensors')
     training = import_module('10training')
@@ -282,15 +296,19 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     fig.savefig(output / 'rep_traces.png', dpi=160, bbox_inches='tight')
     import matplotlib.pyplot as plt
     plt.close(fig)
-    columns = OFFICIAL + EXTRA_OFFICIAL_SCORES if all_combine_scores else OFFICIAL
+    official_columns = (OFFICIAL + EXTRA_OFFICIAL_SCORES
+                        if all_combine_scores or college_production else OFFICIAL)
+    columns = official_columns + [COLLEGE_PRODUCTION] if college_production else official_columns
     a, pick = official_features(ids, load.results, load.players, columns)
     years = load.results.set_index('nfl_id').loc[ids, 'draft_year'].to_numpy()
     folds = make_splits(years, cfg)
     config = dict(cfg=cfg, mode='kfold', seed=setup.SEED, ablations=ablations,
-                  bootstrap=n_boot, official_columns=columns,
-                  route_families=setup.ROUTE_FAMS, drill_ids=repmod.DRILL_IDS,
+                  bootstrap=n_boot, official_columns=official_columns,
+                  route_families=setup.ROUTE_FAMS, route_family_mapping=targets.ROUTE_FAMILY,
+                  drill_ids=repmod.DRILL_IDS,
                   targets=ROOKIE_METRICS,
-                  target_definition='fold-safe rookie separation z-score',
+                  target_definition='fold-safe empirical Bayes rookie separation z-score',
+                  evaluation_outcome='fold-safe empirical Bayes rookie separation z-score',
                   context_reference='inner-training players only; leave-one-player-out for inner-training targets',
                   context_prior_routes=cfg['prior_routes'], context_prior_players=cfg['prior_players'],
                   minimum_separation_observations=cfg['min_routes_per_family'],
@@ -305,11 +323,18 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
         analysis_dir / 'cohort.csv', index=False)
 
     shape = (len(ids), len(setup.ROUTE_FAMS))
-    variants = build_model_variants(pooling_sweep=ablations, all_combine_scores=all_combine_scores)
+    variants = build_model_variants(
+        pooling_sweep=ablations, all_combine_scores=all_combine_scores,
+        college_production=college_production)
+    columns_by_feature_set = {
+        'lstm_only': [],
+        'lstm_plus_combine': OFFICIAL,
+        EXTENDED_FEATURE_SET: official_columns,
+        COLLEGE_FEATURE_SET: columns,
+    }
     config['model_variants'] = variants
     config['official_columns_by_model'] = {
-        name: (columns if name.startswith(EXTENDED_FEATURE_SET) else OFFICIAL)
-        if variant['use_attrs'] else [] for name, variant in variants.items()
+        name: columns_by_feature_set[name.rsplit('_', 1)[0]] for name in variants
     }
     attrs_by_model = {
         name: a[:, :len(model_columns)]
@@ -324,6 +349,8 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     y_oof = np.zeros(shape, dtype=np.float32)
     mask_oof = np.zeros(shape, dtype=bool)
     count_oof = np.zeros(shape, dtype=np.int32)
+    prior_oof = np.full(shape, np.nan, dtype=np.float32)
+    observed_oof = np.zeros(shape, dtype=np.float32)
     for fold, (tr, te, inner, val) in enumerate(folds):
         fold_dir = folds_dir / f'fold_{fold + 1:02d}'
         fold_dir.mkdir()
@@ -334,18 +361,23 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
         training_diagnostics = []
         print(f'Evaluation fold {fold + 1}/{len(folds)}: {len(tr)} train, {len(te)} test', flush=True)
         # Fit target references and target scaling on inner-training players only.
-        y, mask, counts, reference = targets.build_split_targets(
+        observed, mask, counts, reference, eb = targets.build_fold_targets(
             context_rows, ids, inner, setup.ROUTE_FAMS,
             min_routes=cfg['min_routes_per_family'],
-            prior_routes=cfg['prior_routes'], prior_players=cfg['prior_players'])
-        target_mean, target_std = training.fit_target_scaler(y, mask, inner)
-        flat_scaled_y = training.scale_targets(y, mask, target_mean, target_std)
-        flat_mask = mask.astype(np.float32)
+            prior_routes=cfg['prior_routes'], prior_players=cfg['prior_players'],
+            empirical_bayes=True)
+        labels = eb['labels']
         if (mask[inner].sum(axis=0) < 2).any():
             raise ValueError(f'Fold {fold}: fewer than two inner-training targets for a family')
-        y_oof[te], mask_oof[te], count_oof[te] = y[te], mask[te], counts[te]
+        target_mean, target_std = training.fit_target_scaler(labels, mask, inner)
+        flat_scaled_y = training.scale_targets(labels, mask, target_mean, target_std)
+        flat_mask = mask.astype(np.float32)
+        y_oof[te], mask_oof[te], count_oof[te] = labels[te], mask[te], counts[te]
+        observed_oof[te] = observed[te]
         state = dict(fold=fold,
-                     target_scaler={'mean': target_mean.tolist(), 'std': target_std.tolist()})
+                     target_scaler={'mean': target_mean.tolist(), 'std': target_std.tolist()},
+                     empirical_bayes_priors=eb['priors'])
+        prior_oof[te] = [eb['priors'][family]['mean'] for family in setup.ROUTE_FAMS]
         reference.bucket_table().to_csv(fold_dir / 'rookie_context.csv', index=False)
         # Compare every variant and seed on this fold's same splits and target values.
         for name, override in variants.items():
@@ -371,10 +403,14 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
         for family_idx, family in enumerate(setup.ROUTE_FAMS):
             prefix = f'{family}_{ROOKIE_METRICS[0]}'
             table[f'{prefix}_prediction'] = pred[:, family_idx]
-            table[f'{prefix}_target'] = y_oof[:, family_idx]
+            table[f'{prefix}_target'] = np.where(mask_oof[:, family_idx], y_oof[:, family_idx], np.nan)
             table[f'{prefix}_valid'] = mask_oof[:, family_idx]
             table[f'{prefix}_support_count'] = count_oof[:, family_idx]
+            table[f'{prefix}_observed'] = np.where(
+                mask_oof[:, family_idx], observed_oof[:, family_idx], np.nan)
         table.to_csv(analysis_dir / f'{name}_oof.csv', index=False)
+    baseline = rookie_intervals({'family_prior': prior_oof}, y_oof, mask_oof, n_boot)
+    baseline.to_csv(output / 'family_prior_metrics.csv', index=False)
     for name, pred in seed_predictions.items():
         np.save(analysis_dir / f'{name}_seed_oof.npy', pred)
     metrics = rookie_intervals(predictions, y_oof, mask_oof, n_boot)
@@ -434,6 +470,7 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs_by_model, metr
         'lstm_only': 'LSTM only',
         'lstm_plus_combine': 'LSTM + Combine results',
         EXTENDED_FEATURE_SET: 'LSTM + all official Combine scores',
+        COLLEGE_FEATURE_SET: 'LSTM + Combine + college production',
     }
     families = setup.ROUTE_FAMS
     family_stride = 1.2

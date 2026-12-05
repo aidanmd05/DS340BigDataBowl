@@ -105,8 +105,9 @@ Percentile averages are averages over routes, not receiver percentile rankings.
 
 The default eligibility threshold is 20 valid observations per output/metric,
 configurable with `--min-routes`. Routes with missing separation still contribute
-to target-rate summaries. All route types are retained in per-route outputs;
-FLAT/SCREEN remain excluded from the existing three family outputs. These
+to target-rate summaries. All route types are retained in per-route outputs.
+The short family includes HITCH, FLAT, and SCREEN. Earlier saved runs may use
+HITCH alone for the short family. These
 descriptive all-population targets are not used directly for predictive evaluation:
 `evaluation.py` rebuilds targets using each fold's allowed training players.
 
@@ -119,12 +120,18 @@ The evaluation cohort requires at least three **route-drill** reps; rookie outco
 availability is not an inclusion requirement. Sprint reps do not count toward this
 input threshold.
 
-Each model predicts rookie separation z-score for `break`, `short`, and `vertical`.
+Each model predicts a three-element vector of empirical Bayes separation z-scores
+in `break`, `short`, `vertical` order. The shared short family includes hitch,
+flat, and screen routes. Training and held-out scoring both use the empirical
+Bayes score. The observed context-adjusted average is exported for diagnostics.
 Separation references are fitted from the fold's inner-training players only, using
 all available regular-season seasons for those players. Each inner-training player's
 own rows are excluded when building that player's separation target; validation and
 outer-test targets use the common inner-training reference. Context construction
 happens once per fold, before model training, and is shared by all models.
+Empirical Bayes family priors are estimated on inner-training receivers and
+shrink noisier averages toward their family's mean. The default eligibility
+threshold is 20 valid separation observations per receiver and family.
 
 Target scaling is fitted on observed inner-training labels only. Masked loss gives
 each observed family output equal weight. Input imputation and scaling are also
@@ -213,7 +220,7 @@ Each feature set is evaluated with mean, max, learned-weight, or self-attention 
 ---
 **Decisions locked in so far (from the data audit; revisit only with evidence)**
 - **Population:** WRs only, using premade `wr_only_*.csv` files (106 WRs have Combine tracking).
-- **Target:** average `separation_at_pass_forward` per route family (`vertical`, `break`, `short`), adjusted for route type. FLAT and SCREEN are excluded.
+- **Target:** average `separation_at_pass_forward` per route family (`vertical`, `break`, `short`), adjusted for route type. The short family includes HITCH, FLAT, and SCREEN.
 - **Min routes per family:** `MIN_ROUTES = 20` (split-half reliability plateaus there; 15 and 25 are sensitivity checks). Note: this is a **count of routes**, not a distance.
 - **Combine drills in the encoder:** the WR route drills (after merging name variants and mirroring left-side reps) plus the 40-yard dash. Left out: 3-cone and shuttle tracking (too sparse), ball tracking (about a third of attempts), `GAUNTLET_DRILL`, `OVER_SHOULDER_ADJUST`, and `CIRCUS` (2025 class only).
 - **Channels:** `speed`, `acc_tan` (signed, along the path), `acc_cent` (signed, sideways). The sensor's `a` is the total acceleration magnitude, so it adds no new information. Raw channels are kept as an ablation.
