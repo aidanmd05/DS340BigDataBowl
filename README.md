@@ -2,7 +2,16 @@
 
 *AI assistance was used to help format this README.*
 
-## Our project
+## Quick Start
+```powershell
+# Compare the two standard feature sets with mean pooling.
+.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
+
+# Compare both feature sets using all four pooling methods.
+.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
+```
+
+## Project Overview
 
 For our DS340 final project, we asked whether a wide receiver's movement during NFL
 Combine drills can help predict their route performance during their rookie NFL
