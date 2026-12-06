@@ -78,7 +78,16 @@ def eval_loss(model, dataloader):
 
 def fit(model, train_dl, val_dl, cfg):
     """Train with early stopping and return comparable train/validation epoch losses."""
-    opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"])
+    penalty = cfg.get("attribute_penalty")
+    parameters = model.parameters()
+    if penalty:
+        attribute_weight = model.attribute_head.weight
+        parameters = [param for param in parameters if param is not attribute_weight]
+        attribute_lr = cfg["attribute_lr"]
+        decay = 2 * cfg["attribute_alpha"] if penalty == "l2" else 0.
+        attribute_optimizer = torch.optim.SGD([attribute_weight], lr=attribute_lr,
+                                              weight_decay=decay)
+    opt = torch.optim.AdamW(parameters, lr=cfg["lr"], weight_decay=cfg["weight_decay"])
     best, best_state, best_epoch, best_train_loss, bad = float("inf"), None, 0, float("nan"), 0
     history = [] # added history logging for inspection to see if more epochs were needed
     stop_reason = "epoch_limit"
@@ -87,12 +96,21 @@ def fit(model, train_dl, val_dl, cfg):
         for batch in train_dl:
             batch = to_dev(batch)
             opt.zero_grad()
+            if penalty:
+                attribute_optimizer.zero_grad()
             loss = balanced_masked_mse(model(batch), batch["y"], batch["ym"])
             if loss is None:     # no targets in this batch
                 continue
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0) # AI recommended for stablity
             opt.step()
+            if penalty:
+                attribute_optimizer.step()
+                if penalty == "l1":
+                    with torch.no_grad():
+                        threshold = attribute_lr * cfg["attribute_alpha"]
+                        attribute_weight.copy_(attribute_weight.sign() *
+                                               (attribute_weight.abs() - threshold).clamp_min(0.))
         train_loss = eval_loss(model, train_dl)
         validation_loss = eval_loss(model, val_dl)
         if not np.isfinite([train_loss, validation_loss]).all():

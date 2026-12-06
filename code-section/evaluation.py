@@ -217,7 +217,7 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
                                len(import_module('05rep_tensors').DRILL_IDS), z.shape[1],
                                y.shape[1], cfg).to(setup.DEVICE)
     fit_result = train.fit(model, loader(inner, True), loader(val), cfg)
-    pred = train.predict(model, loader(test))
+    pred = train.predict(model, loader(test)) if len(test) else np.empty((0, y.shape[1]))
     stem = fold_dir / f'{label}_seed{seed_index}'
     pd.DataFrame(fit_result['history']).to_csv(
         str(stem) + '_training_history.csv', index=False)
@@ -236,6 +236,17 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
                     attention.append(dict(nfl_id=ids[j], event_id=rep['event_id'],
                                           drill_id=rep['drill_id'], weight=float(weight)))
         pd.DataFrame(attention).to_csv(str(stem) + '_pool_weights.csv', index=False)
+    if cfg.get('save_model'):
+        torch.save(dict(state_dict={k: v.detach().cpu() for k, v in model.state_dict().items()},
+                        cfg=cfg, drill_ids=import_module('05rep_tensors').DRILL_IDS,
+                        scaler_state=scaler.state(),
+                        dataset_scalers=[v.tolist() for v in scalers],
+                        target_mean=target_mean.tolist(), target_std=target_std.tolist(),
+                        target_families=setup.ROUTE_FAMS,
+                        train_receiver_ids=[int(ids[i]) for i in inner],
+                        validation_receiver_ids=[int(ids[i]) for i in val],
+                        best_epoch=fit_result['best_epoch'], seed=seed),
+                   str(stem) + '.pt')
     training_info = dict(
         seed=seed,
         best_validation_loss=fit_result['best_validation_loss'],

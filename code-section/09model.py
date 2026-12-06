@@ -80,7 +80,14 @@ class PlayerModel(nn.Module):
                                                           cfg["hidden"], cfg["dropout"])
                                        for i in range(n_enc)})
         self.pool = Pool(cfg["pool"], cfg["hidden"])
-        head_in = cfg["hidden"] + (n_attrs if cfg["use_attrs"] else 0)
+        self.attribute_head = None
+        if cfg.get("attribute_penalty") or cfg.get("separate_attribute_head"):
+            self.attribute_head = nn.Linear(n_attrs, n_out, bias=False)
+            nn.init.zeros_(self.attribute_head.weight)
+        concatenate_attrs = cfg["use_attrs"] and self.attribute_head is None
+        head_in = cfg["hidden"] + (n_attrs if concatenate_attrs else 0)
+        if cfg.get("attributes_only"):
+            head_in = n_attrs
         self.head = nn.Sequential(nn.Linear(head_in, 32), nn.ReLU(), nn.Dropout(cfg["dropout"]),
                                   nn.Linear(32, n_out))
     def encode_reps(self, x, drill, fam, mask):
@@ -105,8 +112,12 @@ class PlayerModel(nn.Module):
 
         return encoded_reps.reshape(batch_size, reps_per_player, -1)
     def forward(self, batch):
+        if self.cfg.get("attributes_only"):
+            return self.head(batch["attrs"])
         rep_vectors = self.encode_reps(batch["x"], batch["drill"], batch["fam"], batch["mask"])
         player_vector = self.pool(rep_vectors, batch["mask"])
+        if self.attribute_head is not None:
+            return self.head(player_vector) + self.attribute_head(batch["attrs"])
         if self.cfg["use_attrs"]:
             player_vector = torch.cat([player_vector, batch["attrs"]], dim=-1)
         return self.head(player_vector)
