@@ -79,6 +79,7 @@ Run the standard comparison or the full pooling ablation:
 
 # Compare both feature sets using all four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
+
 ```
 
 The other supported modes compare the seven standard Combine measurements with
