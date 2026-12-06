@@ -17,7 +17,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 SEP_COL = "separation_at_pass_forward" # We use a context-informed version of this value as our actual target
 
-MIN_ROUTES = 20        # min routes WITH a separation value per family to get a target
+MIN_ROUTES = 1        # min routes WITH a separation value per family to get a target
 MIN_ROUTE_REPS = 3     # min route-drill reps per WR
 
 ROUTE_FAMILY = import_module('06targets').ROUTE_FAMILY

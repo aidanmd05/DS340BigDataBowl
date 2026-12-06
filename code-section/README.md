@@ -10,10 +10,13 @@ Run commands from the repository root in PowerShell. Install packages first usin
 the main README, then select a new output folder for each experiment:
 
 ```powershell
-# Standard LSTM-only vs. LSTM + seven Combine measurements, with mean pooling.
+# Main two-headed model vs. tracking only, both with mean pooling.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
 
-# The standard feature sets, each tested with four pooling methods.
+# Compare tracking-only, inputs-only, separate heads, and one shared head.
+.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate head-comparison --seeds 2 --output outputs\head_comparison
+
+# Historical seven-measurement comparison with four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
 
 # Add the ten-yard split and bench reps to the standard Combine measurements.
@@ -22,6 +25,11 @@ the main README, then select a new output folder for each experiment:
 # Compare all official Combine scores with those scores plus college production.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate college-production --output outputs\college_production
 ```
+
+The main model trains the tracking encoder and both heads jointly. The nonlinear
+tracking head and the linear head over 13 Combine and NGS inputs each produce
+one score per route family. Their sum is the final prediction. The main modes
+save an architecture diagram, held-out R² chart, and fold checkpoints.
 
 The two added-feature modes use mean pooling. The default run uses five folds,
 three training seeds, up to 200 epochs, and 500 player-bootstrap samples. Training
@@ -46,8 +54,10 @@ For each fold, the evaluation builds a separation score from the inner-training
 players. It then uses an empirical Bayes adjustment to pull uncertain player-family
 scores toward that family's training average. This makes estimates from smaller
 samples less extreme, while keeping held-out players out of the reference and the
-adjustment. A player needs at least 20 usable rookie separation observations in a
-route family by default.
+adjustment. The main model trains and scores against these fold-specific empirical
+Bayes targets. It needs at least one valid rookie separation observation per
+receiver and route family. The historical evaluation modes default to 20, and
+`--min-routes 20` applies the earlier cutoff to a main-model run.
 
 The current route mapping groups **FLAT** and **SCREEN** with **short** routes.
 This differs from earlier project versions that excluded them.
@@ -76,9 +86,11 @@ That command writes descriptive rookie-route summaries to
   different numbers of drill reps.
 - `09model.py` — defines the LSTM, pooling methods, and prediction layer.
 - `10training.py` — trains models, applies early stopping, and scores predictions.
-- `11cross_validation.py` — Python wrapper for the standard neural comparison.
+- `11cross_validation.py` defines receiver splits and exposes `run_cv()` for
+  out-of-fold predictions from the two-headed model.
 - `evaluation.py` — coordinates target construction, cross-validation, model
   comparisons, metrics, and plots.
+- `head_visuals.py` draws the architecture and held-out R² comparison.
 - `run_sections.py` — command-line entry point for the evaluation modes.
 - `tests/` — focused checks for target construction, data handling, and model
   behavior; run them from the repository root with:

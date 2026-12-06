@@ -24,10 +24,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument(
-        "--evaluate", choices=["neural", "ablations", "all-combine-scores", "college-production"],
+        "--evaluate", choices=["neural", "head-comparison", "ablations", "all-combine-scores", "college-production"],
         help="Run a neural comparison, pooling sweep, or added-feature experiment.")
-    actions.add_argument("--through", type=int, choices=range(1, 15),
-                        help="Last numbered section to import (default: all sections).")
+    sections = sorted(path.stem for path in Path(__file__).parent.glob('*.py')
+                      if path.stem[:2].isdigit())
+    actions.add_argument("--through", type=int, choices=range(1, 12),
+                        help="Import numbered sections through this number without training.")
     parser.add_argument("--output", type=Path,
                         help="New output directory (default: outputs/evaluation).")
     parser.add_argument("--folds", type=int, help="Number of shuffled folds in kfold mode.")
@@ -54,7 +56,9 @@ def main(argv=None):
         folds = args.folds if args.folds is not None else setup.CFG["n_folds"]
         epochs = args.epochs if args.epochs is not None else setup.CFG["epochs"]
         seeds = args.seeds if args.seeds is not None else setup.CFG["n_seeds"]
-        min_routes = args.min_routes if args.min_routes is not None else setup.MIN_ROUTES
+        main_model = args.evaluate in ("neural", "head-comparison")
+        default_min_routes = setup.MIN_ROUTES if main_model else 20
+        min_routes = args.min_routes if args.min_routes is not None else default_min_routes
         min_route_reps = (args.min_route_reps if args.min_route_reps is not None
                           else setup.MIN_ROUTE_REPS)
         prior_routes = args.prior_routes if args.prior_routes is not None else 100
@@ -85,7 +89,8 @@ def main(argv=None):
         return run_evaluation(
             cfg, output, ablations=args.evaluate == "ablations", n_boot=bootstrap,
             all_combine_scores=args.evaluate == "all-combine-scores",
-            college_production=args.evaluate == "college-production")
+            college_production=args.evaluate == "college-production",
+            head_comparison=args.evaluate == "head-comparison")
 
     model_options = (
         args.output, args.folds, args.epochs, args.seeds, args.bootstrap,
@@ -94,6 +99,9 @@ def main(argv=None):
     )
     if any(value is not None for value in model_options) or args.require_all_families:
         parser.error("Modeling options require --evaluate")
+    for section in sections:
+        if args.through is None or int(section[:2]) <= args.through:
+            import_module(section)
 
 
 if __name__ == "__main__":
