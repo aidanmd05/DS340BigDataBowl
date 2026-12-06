@@ -10,13 +10,13 @@ import torch
 import scipy
 import sklearn
 import matplotlib
-from sklearn.model_selection import KFold
 from torch.utils.data import DataLoader
 
 # The code that actually runs all of the setup code from prior files to make the datasets, train the model, and evaluate its performance
 
 setup = import_module('01setup')
 targets = import_module('06targets')
+make_splits = import_module('11cross_validation').make_splits
 
 OFFICIAL = ['forty', 'three_cone', 'short_shuttle', 'vertical', 'broad_jump',
             'combine_height', 'combine_weight']
@@ -24,6 +24,15 @@ EXTRA_OFFICIAL_SCORES = ['ten_yd_split', 'bench_reps']
 EXTENDED_FEATURE_SET = 'lstm_plus_all_combine_scores'
 COLLEGE_FEATURE_SET = 'lstm_plus_combine_and_college_production'
 COLLEGE_PRODUCTION = 'ngs_college_production_score'
+ALL_INPUTS = OFFICIAL + EXTRA_OFFICIAL_SCORES + [
+    'hand_size', 'arm_length', 'wing_span', COLLEGE_PRODUCTION,
+]
+HEAD_COMPARISON = {
+    'lstm_only': {'use_attrs': False},
+    'inputs_only': {'use_attrs': True, 'attributes_only': True},
+    'separate_heads': {'use_attrs': True, 'separate_attribute_head': True},
+    'same_head': {'use_attrs': True},
+}
 ROOKIE_METRICS = ['separation_z']
 POOLING_METHODS = ('mean', 'max', 'weighted', 'attention')
 FEATURE_SETS = {
@@ -32,11 +41,14 @@ FEATURE_SETS = {
 }
 
 
-def build_model_variants(pooling_sweep=False, all_combine_scores=False, college_production=False):
+def build_model_variants(pooling_sweep=False, all_combine_scores=False,
+                         college_production=False, head_comparison=False):
     '''Defines the models we are using, pooling_sweep = True means to do all 4 pooling types'''
     pools = POOLING_METHODS if pooling_sweep else ('mean',)
     feature_sets = FEATURE_SETS
-    if college_production:
+    if head_comparison:
+        feature_sets = HEAD_COMPARISON
+    elif college_production:
         feature_sets = {
             EXTENDED_FEATURE_SET: {'use_attrs': True},
             COLLEGE_FEATURE_SET: {'use_attrs': True},
@@ -46,6 +58,8 @@ def build_model_variants(pooling_sweep=False, all_combine_scores=False, college_
             'lstm_plus_combine': FEATURE_SETS['lstm_plus_combine'],
             EXTENDED_FEATURE_SET: {'use_attrs': True},
         }
+    elif not pooling_sweep:
+        feature_sets = {name: HEAD_COMPARISON[name] for name in ('lstm_only', 'separate_heads')}
     return {
         f'{feature_set}_{pool}': {**feature_cfg, 'pool': pool}
         for feature_set, feature_cfg in feature_sets.items()
@@ -88,21 +102,6 @@ def official_features(ids, results, players, columns=OFFICIAL):
     a = results.set_index('nfl_id').reindex(ids)[columns].to_numpy(dtype=float)
     pick = players.set_index('nfl_id').reindex(ids)[['draft_overall_pick']].to_numpy(dtype=float)
     return a, pick
-
-
-def make_splits(years, cfg):
-    """Split using k-folds, number defined by n-folds in the config from setup.
-    AI ASSISTANCE: Updated and hardened basic k-folds holdout structure written from prior class notes"""
-    n = len(years)
-    outer = KFold(cfg['n_folds'], shuffle=True, random_state=setup.SEED).split(np.arange(n))
-    folds = []
-    for fold, (tr, te) in enumerate(outer):
-        if len(tr) < 3:
-            raise ValueError('Too few training players for inner validation')
-        perm = np.random.default_rng(setup.SEED + fold).permutation(tr)
-        nv = max(1, int(np.ceil(len(tr) * .15)))
-        folds.append((tr, te, perm[nv:], perm[:nv]))
-    return folds
 
 
 def rookie_player_table(reps, roster_ids, min_route_reps):
@@ -161,6 +160,10 @@ def rookie_intervals(predictions, y, mask, n_boot, seed=0):
     pools = sorted({name.rsplit('_', 1)[-1] for name in predictions})
     for pool in pools:
         plain, augmented = f'lstm_only_{pool}', f'lstm_plus_combine_{pool}'
+        separate = f'separate_heads_{pool}'
+        for other in (plain, f'inputs_only_{pool}', f'same_head_{pool}'):
+            if separate in available and other in available:
+                comparisons.append((separate, other))
         if plain in available and augmented in available:
             comparisons.append((augmented, plain))
         extended = f'{EXTENDED_FEATURE_SET}_{pool}'
@@ -236,6 +239,17 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
                     attention.append(dict(nfl_id=ids[j], event_id=rep['event_id'],
                                           drill_id=rep['drill_id'], weight=float(weight)))
         pd.DataFrame(attention).to_csv(str(stem) + '_pool_weights.csv', index=False)
+    if cfg.get('save_model'):
+        torch.save(dict(state_dict={k: v.detach().cpu() for k, v in model.state_dict().items()},
+                        cfg=cfg, drill_ids=import_module('05rep_tensors').DRILL_IDS,
+                        scaler_state=scaler.state(),
+                        dataset_scalers=[v.tolist() for v in scalers],
+                        target_mean=target_mean.tolist(), target_std=target_std.tolist(),
+                        target_families=setup.ROUTE_FAMS,
+                        train_receiver_ids=[int(ids[i]) for i in inner],
+                        validation_receiver_ids=[int(ids[i]) for i in val],
+                        best_epoch=fit_result['best_epoch'], seed=seed),
+                   str(stem) + '.pt')
     training_info = dict(
         seed=seed,
         best_validation_loss=fit_result['best_validation_loss'],
@@ -247,7 +261,7 @@ def neural_predict(cfg, ids, by_player, attrs, y, mask, inner, val, test, fold, 
 
 
 def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=False,
-                   college_production=False):
+                   college_production=False, head_comparison=False):
     """Orchestrates the full run using code defined previously.
 
     - builds the eligible player cohort and fold-specific targets 
@@ -261,7 +275,9 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     - fixing piping issues when pulling in code from other files
     - navigating errors when dealing with kfolds and masks
     """
-    cfg = {**setup.CFG, 'min_routes_per_family':setup.MIN_ROUTES,
+    main_model = not (ablations or all_combine_scores or college_production)
+    default_min_routes = setup.MIN_ROUTES if main_model else 20
+    cfg = {**setup.CFG, 'min_routes_per_family':default_min_routes, 'save_model':main_model,
            'min_reps_per_player':setup.MIN_ROUTE_REPS,
            'prior_routes':100, 'prior_players':15, 'target':'empirical-bayes', **cfg}
     if cfg['target'] != 'empirical-bayes':
@@ -298,6 +314,8 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     plt.close(fig)
     official_columns = (OFFICIAL + EXTRA_OFFICIAL_SCORES
                         if all_combine_scores or college_production else OFFICIAL)
+    if main_model:
+        official_columns = ALL_INPUTS
     columns = official_columns + [COLLEGE_PRODUCTION] if college_production else official_columns
     a, pick = official_features(ids, load.results, load.players, columns)
     years = load.results.set_index('nfl_id').loc[ids, 'draft_year'].to_numpy()
@@ -325,10 +343,13 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     shape = (len(ids), len(setup.ROUTE_FAMS))
     variants = build_model_variants(
         pooling_sweep=ablations, all_combine_scores=all_combine_scores,
-        college_production=college_production)
+        college_production=college_production, head_comparison=head_comparison)
     columns_by_feature_set = {
         'lstm_only': [],
         'lstm_plus_combine': OFFICIAL,
+        'inputs_only': ALL_INPUTS,
+        'separate_heads': ALL_INPUTS,
+        'same_head': ALL_INPUTS,
         EXTENDED_FEATURE_SET: official_columns,
         COLLEGE_FEATURE_SET: columns,
     }
@@ -426,6 +447,10 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
         pd.concat(seed_metrics).to_csv(analysis_dir / 'seed_metrics.csv', index=False)
     interpretation(
         predictions, y_oof, mask_oof, count_oof, ids, pick, attrs_by_model, metrics, output, analysis_dir)
+    if main_model:
+        from head_visuals import plot_architecture, plot_head_r2
+        plot_head_r2(metrics, cfg, output)
+        plot_architecture(cfg, output)
     print(metrics.to_string(index=False))
     return metrics
 
@@ -469,6 +494,9 @@ def interpretation(predictions, y, mask, counts, ids, pick, attrs_by_model, metr
     feature_labels = {
         'lstm_only': 'LSTM only',
         'lstm_plus_combine': 'LSTM + Combine results',
+        'inputs_only': 'All 13 inputs only',
+        'separate_heads': 'Tracking + 13 inputs, separate heads',
+        'same_head': 'Tracking + 13 inputs, same head',
         EXTENDED_FEATURE_SET: 'LSTM + all official Combine scores',
         COLLEGE_FEATURE_SET: 'LSTM + Combine + college production',
     }

@@ -13,34 +13,41 @@ Run from the repository root:
 # Load, audit, clean, and build tracking reps without starting training.
 .venv/bin/python code-section/run_sections.py --through 5
 
-# Compact comparison: LSTM-only and LSTM + official Combine measurements, mean pooling.
+# Main two-headed model and tracking-only baseline.
 .venv/bin/python code-section/run_sections.py --evaluate neural --output outputs/neural
 
-# Full 2 x 4 feature-set/pooling comparison; use small settings for a smoke test.
+# Four head layouts on the same folds and empirical Bayes targets.
+.venv/bin/python code-section/run_sections.py --evaluate head-comparison --seeds 2 --output outputs/main_two_headed_model
+
+# Historical 2 x 4 feature-set/pooling comparison with smoke-test settings.
 .venv/bin/python code-section/run_sections.py --evaluate ablations --folds 2 --epochs 2 --seeds 1 --bootstrap 20 --output outputs/smoke
 
 # Focused correctness checks (requires local data).
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Use a fresh output directory for each evaluation. The two neural feature sets are
-LSTM sequence inputs alone and those same inputs plus the seven official Combine
-results/body measurements (40-yard, three-cone, shuttle, vertical, broad jump,
-height, and weight); draft pick is not an input. `--evaluate neural` runs these
-sets with mean pooling. `--evaluate ablations` runs all four player-pooling methods
-(mean, max, learned-weight, self-attention) for both sets and matches the cohort to
-players with both sprint and route reps. Every model in a run uses identical outer
-folds, inner validation players, seeds, and fold-specific target values.
-`metrics.csv` includes model scores plus paired contrasts: augmented versus
-sequence-only at the same pooler, and each non-mean pooler versus mean within a
-feature set.
+Use a fresh output directory for each evaluation. The main `--evaluate neural`
+run compares tracking alone with the two-headed model. Both use mean pooling.
+The two-headed model adds a nonlinear tracking score to a linear score from
+13 Combine and NGS inputs for each route family. The encoder and both heads
+train jointly. Training and held-out scoring use fold-safe empirical Bayes
+rookie separation. A receiver–family target needs at least one valid rookie
+separation measurement. Use `--min-routes 20` to restore the earlier cutoff.
 
-`run_sections.py --help` lists flags including `--min-routes` (15/20/25 sensitivity),
-`--min-route-reps`, `--timesteps`, `--epochs`, and `--seeds`. Tracking channels stay
-fixed to the default derived channel set in `01setup.py`.
+`--evaluate head-comparison` adds inputs-only and shared-head models on the same
+folds, validation players, seeds, and targets. Both main evaluation modes export
+a held-out R² chart, a two-head architecture diagram, and fold checkpoints.
+`metrics.csv` includes scores and paired contrasts.
+
+The historical `--evaluate ablations` mode retains the original seven-input
+comparison and evaluates mean, max, learned-weight, and self-attention pooling
+on receivers with both sprint and route reps. Its default cutoff stays at 20.
+
+`run_sections.py --help` lists `--min-route-reps`, `--timesteps`, `--epochs`,
+and `--seeds`. Tracking channels come from `01setup.py`.
 Each invocation rebuilds reps, targets, the cohort, and splits from its configuration;
 changing an imported `CFG` alone does not update notebook-style module globals.
-Sections 11 and 12 expose Python wrappers around the same runner.
+Python callers can use `run_cv` in `11cross_validation.py` to retrieve out-of-fold predictions.
 
 ## Data-only rookie contextual targets
 
@@ -160,9 +167,9 @@ and sampled rep traces. The output root keeps the run configuration, main metric
 and plots. `folds/fold_XX/` contains each fold's membership, context buckets,
 preprocessing state, training diagnostics, per-epoch histories, and (for weighted
 or attention pooling) per-rep pooling weights. `analysis/` contains cohort and
-OOF/seed-level inspection files, residuals, and checkpoints. Model weights and
-per-model preprocessing sidecars are not saved. Fold checkpoints retain completed
-predictions if a later fold fails; automatic resume is not implemented.
+OOF and seed-level inspection files, residuals, and prediction checkpoints. The
+main evaluation modes also save model weights and preprocessing in each fold.
+Prediction checkpoints retain completed predictions if a later fold fails.
 `model_comparison.png` labels the route family on the x-axis, colors points by
 pooling method, and brackets the LSTM-only and LSTM + Combine results groups.
 
@@ -183,10 +190,11 @@ marked `[AI-SCAFFOLD]`; update the course disclosure to include these changes.
 8. `08dataset_and_batching.py`
 9. `09model.py`
 10. `10training.py`
-11. `11cross_validation.py`
-12. `12variations_and_ablations.py`
-13. `13interpretation.py`
-14. `14wrap_up_checklist.py`
+11. `11cross_validation.py` defines receiver splits and exposes `run_cv`.
+
+- `evaluation.py` coordinates fold training, scoring, and artifacts.
+- `head_visuals.py` draws the architecture and R² comparison.
+- `run_sections.py` is the command-line entry point.
 
 ## Original notebook overview
 
@@ -221,6 +229,6 @@ Each feature set is evaluated with mean, max, learned-weight, or self-attention 
 **Decisions locked in so far (from the data audit; revisit only with evidence)**
 - **Population:** WRs only, using premade `wr_only_*.csv` files (106 WRs have Combine tracking).
 - **Target:** average `separation_at_pass_forward` per route family (`vertical`, `break`, `short`), adjusted for route type. The short family includes HITCH, FLAT, and SCREEN.
-- **Min routes per family:** `MIN_ROUTES = 20` (split-half reliability plateaus there; 15 and 25 are sensitivity checks). Note: this is a **count of routes**, not a distance.
+- **Min routes per family:** The original experiments used 20 valid separation observations. The main two-headed pipeline now defaults to one and retains the empirical Bayes shrinkage.
 - **Combine drills in the encoder:** the WR route drills (after merging name variants and mirroring left-side reps) plus the 40-yard dash. Left out: 3-cone and shuttle tracking (too sparse), ball tracking (about a third of attempts), `GAUNTLET_DRILL`, `OVER_SHOULDER_ADJUST`, and `CIRCUS` (2025 class only).
 - **Channels:** `speed`, `acc_tan` (signed, along the path), `acc_cent` (signed, sideways). The sensor's `a` is the total acceleration magnitude, so it adds no new information. Raw channels are kept as an ablation.
