@@ -16,7 +16,7 @@ the main README, then select a new output folder for each experiment:
 # Compare tracking-only, inputs-only, separate heads, and one shared head.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate head-comparison --seeds 2 --output outputs\head_comparison
 
-# Historical seven-measurement comparison with four pooling methods.
+# Compare tracking-only and separate-head models with four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
 
 # Add the ten-yard split and bench reps to the standard Combine measurements.
@@ -26,16 +26,20 @@ the main README, then select a new output folder for each experiment:
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate college-production --output outputs\college_production
 ```
 
-The main model trains the tracking encoder and both heads jointly. The nonlinear
+The neural model trains the tracking encoder and both heads jointly. The nonlinear
 tracking head and the linear head over 13 Combine and NGS inputs each produce
-one score per route family. Their sum is the final prediction. The main modes
-save an architecture diagram, held-out R² chart, and fold checkpoints.
+one score per route family. Their sum is the final prediction. The neural and
+head-comparison modes save an architecture diagram, held-out R² chart, and fold
+checkpoints.
 
-The two added-feature modes use mean pooling. The default run uses five folds,
-three training seeds, up to 200 epochs, and 500 player-bootstrap samples. Training
-can stop early based on validation performance. Runs write metrics, plots, and
-fold-level details to the chosen output folder; the folder must not already contain
-a run configuration.
+By default, the ablations run uses the same player eligibility and target
+threshold as the neural run. It compares tracking-only and separate-head models
+across mean, max, learned-weight, and self-attention pooling; the separate-head
+model uses all 13 Combine and NGS inputs. The two added-feature modes use mean
+pooling. The default run uses five folds, three training seeds, up to 200 epochs,
+and 500 player-bootstrap samples. Training can stop early based on validation
+performance. Runs write metrics, plots, and fold-level details to the chosen output
+folder; the folder must not already contain a run configuration.
 
 To see all command-line options:
 
@@ -54,10 +58,9 @@ For each fold, the evaluation builds a separation score from the inner-training
 players. It then uses an empirical Bayes adjustment to pull uncertain player-family
 scores toward that family's training average. This makes estimates from smaller
 samples less extreme, while keeping held-out players out of the reference and the
-adjustment. The main model trains and scores against these fold-specific empirical
-Bayes targets. It needs at least one valid rookie separation observation per
-receiver and route family. The historical evaluation modes default to 20, and
-`--min-routes 20` applies the earlier cutoff to a main-model run.
+adjustment. The neural and ablations modes both default to at least one valid rookie
+separation observation per receiver and route family. The added-feature evaluation
+modes default to 20; `--min-routes` can override the threshold in any evaluation.
 
 The current route mapping groups **FLAT** and **SCREEN** with **short** routes.
 This differs from earlier project versions that excluded them.

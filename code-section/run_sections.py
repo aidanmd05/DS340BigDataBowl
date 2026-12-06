@@ -57,7 +57,7 @@ def main(argv=None):
         epochs = args.epochs if args.epochs is not None else setup.CFG["epochs"]
         seeds = args.seeds if args.seeds is not None else setup.CFG["n_seeds"]
         main_model = args.evaluate in ("neural", "head-comparison")
-        default_min_routes = setup.MIN_ROUTES if main_model else 20
+        default_min_routes = setup.MIN_ROUTES if main_model or args.evaluate == "ablations" else 20
         min_routes = args.min_routes if args.min_routes is not None else default_min_routes
         min_route_reps = (args.min_route_reps if args.min_route_reps is not None
                           else setup.MIN_ROUTE_REPS)

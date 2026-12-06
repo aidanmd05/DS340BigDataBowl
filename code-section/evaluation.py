@@ -58,7 +58,7 @@ def build_model_variants(pooling_sweep=False, all_combine_scores=False,
             'lstm_plus_combine': FEATURE_SETS['lstm_plus_combine'],
             EXTENDED_FEATURE_SET: {'use_attrs': True},
         }
-    elif not pooling_sweep:
+    else:
         feature_sets = {name: HEAD_COMPARISON[name] for name in ('lstm_only', 'separate_heads')}
     return {
         f'{feature_set}_{pool}': {**feature_cfg, 'pool': pool}
@@ -104,14 +104,18 @@ def official_features(ids, results, players, columns=OFFICIAL):
     return a, pick
 
 
-def rookie_player_table(reps, roster_ids, min_route_reps):
-    """Keep Combine players by route-rep eligibility, independent of rookie labels."""
+def rookie_player_table(reps, roster_ids, min_route_reps, require_all_families=False):
+    """Keep eligible Combine players, optionally requiring every drill family."""
     route_id = setup.FAMILY_ID['route']
     by_player = {}
     for rep in reps:
         by_player.setdefault(rep['nfl_id'], []).append(rep)
     ids = sorted(pid for pid in set(roster_ids) & set(by_player)
                  if sum(rep['family_id'] == route_id for rep in by_player[pid]) >= min_route_reps)
+    if require_all_families:
+        required = set(setup.FAMILY_ID.values())
+        ids = [pid for pid in ids
+               if required.issubset({rep['family_id'] for rep in by_player[pid]})]
     return ids, by_player
 
 
@@ -276,7 +280,7 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     - navigating errors when dealing with kfolds and masks
     """
     main_model = not (ablations or all_combine_scores or college_production)
-    default_min_routes = setup.MIN_ROUTES if main_model else 20
+    default_min_routes = setup.MIN_ROUTES if main_model or ablations else 20
     cfg = {**setup.CFG, 'min_routes_per_family':default_min_routes, 'save_model':main_model,
            'min_reps_per_player':setup.MIN_ROUTE_REPS,
            'prior_routes':100, 'prior_players':15, 'target':'empirical-bayes', **cfg}
@@ -296,12 +300,10 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     folds_dir.mkdir()
     all_reps = repmod.build_reps(import_module('04cleaning_and_kinematics').wr_trk,
                                 cfg['T'], cfg['channels'])
-    # Start with players meeting the route-rep minimum; ablations use a family-complete cohort.
+    # Start with players meeting the route-rep minimum; a complete-family cohort is optional.
     ids, by_player = rookie_player_table(
-        all_reps, load.players.nfl_id, cfg['min_reps_per_player'])
-    if ablations or cfg.get('require_all_families', False):
-        cfg['require_all_families'] = True
-        ids = [pid for pid in ids if {r['family_id'] for r in by_player[pid]} == set(setup.FAMILY_ID.values())]
+        all_reps, load.players.nfl_id, cfg['min_reps_per_player'],
+        cfg.get('require_all_families', False))
     ids = sorted(ids)
     if not ids:
         raise ValueError('No eligible players after matching drill families')
@@ -314,7 +316,7 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
     plt.close(fig)
     official_columns = (OFFICIAL + EXTRA_OFFICIAL_SCORES
                         if all_combine_scores or college_production else OFFICIAL)
-    if main_model:
+    if main_model or ablations:
         official_columns = ALL_INPUTS
     columns = official_columns + [COLLEGE_PRODUCTION] if college_production else official_columns
     a, pick = official_features(ids, load.results, load.players, columns)
@@ -458,7 +460,7 @@ def run_evaluation(cfg, output, ablations=False, n_boot=500, all_combine_scores=
 def interpretation(predictions, y, mask, counts, ids, pick, attrs_by_model, metrics, output, analysis_dir):
     """Write held-out residuals and the model R² comparison plot.
 
-    AI ASSISTANCE: built collaboratively with an agent to"""
+    AI ASSISTANCE: built collaboratively with an agent to improve visualization quality (color choice, spacing, bracketing)"""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
