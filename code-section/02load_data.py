@@ -73,6 +73,9 @@ for key, cols in need.items():
 REGULAR_SEASON_ONLY = True
 GAMES_PATH = DATA_DIR / "games.csv"
 if REGULAR_SEASON_ONLY:
+    alternate_games_path = DATA_DIR.parent / "nfl-big-data-bowl-2027" / "games.csv"
+    if not GAMES_PATH.exists() and alternate_games_path.exists():
+        GAMES_PATH = alternate_games_path
     games = pd.read_csv(GAMES_PATH)
     unknown = set(wr_only_play["game_id"]) - set(games["game_id"])
     if unknown:

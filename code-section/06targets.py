@@ -18,10 +18,10 @@ CUSHION_LABELS = ['0-2', '2-4', '4-6', '6-8', '8-10', '10+']
 LEVELS = [('route_ran',), ('route_ran', 'cushion_bucket'),
           ('route_ran', 'coverage_group', 'cushion_bucket'),
           ('route_ran', 'coverage_type', 'coverage_group', 'cushion_bucket')]
-# Matches section 1 without importing setup, torch, tracking, audits or experiments.
+# Shared by model setup and outcome preparation.
 ROUTE_FAMILY = {'GO':'vertical', 'POST':'vertical', 'CORNER':'vertical', 'WHEEL':'vertical',
                 'OUT':'break', 'IN':'break', 'CROSS':'break', 'SLANT':'break',
-                'ANGLE':'break', 'HITCH':'short'}
+                'ANGLE':'break', 'HITCH':'short', 'FLAT':'short', 'SCREEN':'short'}
 METRICS = ['separation_z', 'separation_percentile', 'target_rate',
            'expected_target_probability', 'target_rate_above_expected']
 
@@ -181,6 +181,47 @@ def summarize(scored, min_routes=20):
 def build_split_targets(rows, ids, train_indices, families, min_routes=20,
                         prior_routes=100, prior_players=15):
     """Build fold-safe separation-z targets, one per player and route family."""
+    y, mask, counts, reference, _ = build_fold_targets(
+        rows, ids, train_indices, families, min_routes, prior_routes, prior_players)
+    return y, mask, counts, reference
+
+
+def fit_empirical_bayes(games):
+    """Fit a normal family prior with pooled route and receiver-game noise."""
+    from scipy.optimize import minimize_scalar
+
+    players = games.groupby('nfl_id')
+    n = players.n.sum()
+    if len(n) < 2:
+        raise ValueError('Empirical Bayes requires at least two training receivers per family')
+    mean = players.total.sum() / n
+    concentration = players.n2.sum() / n**2
+    within_df = (games.n - 1).sum()
+    game_df = len(games) - len(n)
+    game_support = (n * (1 - concentration)).sum()
+    route_var = (games.ss - games.total**2 / games.n).sum() / within_df if within_df else 1.0
+    route_var = max(float(route_var), 1e-8)
+    between_ss = (games.n * (games.total / games.n - games.nfl_id.map(mean))**2).sum()
+    game_var = max(0.0, float((between_ss - route_var * game_df) / game_support)) if game_support else 0.0
+    sampling_var = route_var / n + game_var * concentration
+
+    def profile(player_var):
+        variance = sampling_var + player_var
+        center = np.average(mean, weights=1 / variance)
+        return float(np.sum(np.log(variance) + (mean - center)**2 / variance)), float(center)
+
+    fit = minimize_scalar(lambda variance: profile(variance)[0], method='bounded',
+                          bounds=(0, max(1, np.ptp(mean)**2)), options={'xatol': 1e-12})
+    if not fit.success:
+        raise ValueError('Empirical Bayes prior fit did not converge')
+    player_var = float(fit.x) if fit.fun < profile(0)[0] else 0.0
+    return dict(mean=profile(player_var)[1], player_variance=player_var,
+                route_variance=route_var, game_variance=game_var)
+
+
+def build_fold_targets(rows, ids, train_indices, families, min_routes=20,
+                       prior_routes=100, prior_players=15, empirical_bayes=False):
+    """Return raw targets and optional fold-safe empirical Bayes labels and priors."""
     ids = np.asarray(ids)
     train_indices = np.asarray(train_indices, dtype=int)
     if ids.ndim != 1 or len(np.unique(ids)) != len(ids):
@@ -200,6 +241,7 @@ def build_split_targets(rows, ids, train_indices, families, min_routes=20,
     y = np.zeros((len(ids), len(families)), dtype=np.float32)
     mask = np.zeros_like(y, dtype=bool)
     counts = np.zeros_like(y, dtype=np.int32)
+    game_stats = []
 
     for i, pid in enumerate(ids):
         rookie = rows[rows.nfl_id.eq(pid) & rows.is_rookie_season]
@@ -209,7 +251,15 @@ def build_split_targets(rows, ids, train_indices, families, min_routes=20,
         if pid in training_ids:
             leave_one_out_rows = reference_rows[reference_rows.nfl_id.ne(pid)]
             local_reference = ContextReference(prior_routes, prior_players).fit(leave_one_out_rows)
-        summary = summarize(local_reference.transform(rookie), min_routes)
+        scored = local_reference.transform(rookie)
+        if empirical_bayes:
+            valid = scored.dropna(subset=['route_family', 'separation_z']).assign(
+                squared=lambda frame: frame.separation_z**2)
+            games = valid.groupby(['route_family', 'nfl_id', 'game_id']).agg(
+                n=('separation_z', 'size'), total=('separation_z', 'sum'),
+                ss=('squared', 'sum')).reset_index()
+            game_stats.append(games.assign(n2=games.n**2, row_index=i))
+        summary = summarize(scored, min_routes)
         family_summary = summary[summary.scope.eq('family')].set_index('route')
 
         for j, family in enumerate(families):
@@ -221,7 +271,24 @@ def build_split_targets(rows, ids, train_indices, families, min_routes=20,
                 y[i, j] = row.separation_z
                 mask[i, j] = True
 
-    return y, mask, counts, reference
+    eb = None
+    if empirical_bayes:
+        games = pd.concat(game_stats) if game_stats else pd.DataFrame(
+            columns=['route_family', 'row_index', 'nfl_id', 'n', 'total', 'ss', 'n2'])
+        posterior = np.zeros_like(y)
+        priors = {}
+        for j, family in enumerate(families):
+            family_games = games[games.route_family.eq(family)]
+            prior = fit_empirical_bayes(family_games[family_games.nfl_id.isin(training_ids)])
+            priors[family] = prior
+            valid_rows = np.flatnonzero(mask[:, j])
+            concentration = family_games.groupby('row_index').n2.sum().loc[valid_rows].to_numpy()
+            n = counts[valid_rows, j].astype(float)
+            noise = prior['route_variance'] / n + prior['game_variance'] * concentration / n**2
+            weight = prior['player_variance'] / (prior['player_variance'] + noise)
+            posterior[valid_rows, j] = prior['mean'] + weight * (y[valid_rows, j] - prior['mean'])
+        eb = dict(labels=posterior, priors=priors)
+    return y, mask, counts, reference, eb
 
 
 def save_arrays(summary, ids, routes, output, min_routes):

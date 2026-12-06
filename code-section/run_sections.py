@@ -23,8 +23,9 @@ from pathlib import Path
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--evaluate", choices=["neural", "ablations"],
-                         help="Run cross-validation: mean-pooling models or the full pooling sweep.")
+    actions.add_argument(
+        "--evaluate", choices=["neural", "ablations", "all-combine-scores", "college-production"],
+        help="Run a neural comparison, pooling sweep, or added-feature experiment.")
     actions.add_argument("--through", type=int, choices=range(1, 15),
                         help="Last numbered section to import (default: all sections).")
     parser.add_argument("--output", type=Path,
@@ -34,6 +35,8 @@ def main(argv=None):
     parser.add_argument("--seeds", type=int, help="Training seeds per model and fold.")
     parser.add_argument("--bootstrap", type=int, help="Player bootstrap samples (default: 500).")
     parser.add_argument("--min-routes", type=int, help="Minimum rookie separation observations.")
+    parser.add_argument("--target", choices=["empirical-bayes"],
+                        help="Separation target (default: empirical-bayes).")
     parser.add_argument("--min-route-reps", type=int, help="Minimum Combine route reps per player.")
     parser.add_argument("--prior-routes", type=int, help="Context reference route prior (default: 100).")
     parser.add_argument("--prior-players", type=int, help="Context reference player prior (default: 15).")
@@ -80,12 +83,14 @@ def main(argv=None):
         # Avoid CPU thread oversubscription for these small LSTMs.
         torch.set_num_threads(1)
         return run_evaluation(
-            cfg, output, ablations=args.evaluate == "ablations", n_boot=bootstrap)
+            cfg, output, ablations=args.evaluate == "ablations", n_boot=bootstrap,
+            all_combine_scores=args.evaluate == "all-combine-scores",
+            college_production=args.evaluate == "college-production")
 
     model_options = (
         args.output, args.folds, args.epochs, args.seeds, args.bootstrap,
         args.min_routes, args.min_route_reps, args.prior_routes, args.prior_players,
-        args.timesteps,
+        args.timesteps, args.target,
     )
     if any(value is not None for value in model_options) or args.require_all_families:
         parser.error("Modeling options require --evaluate")

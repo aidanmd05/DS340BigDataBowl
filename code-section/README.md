@@ -31,12 +31,8 @@ For options such as fold count, training length, and bootstrap samples, run:
 
 ## Other scripts
 
-- `baseline_model.py` trains a separate baseline using official Combine
-  measurements, without the sequence model.
 - `06targets.py` prepares descriptive rookie-season route and target summaries.
   This is a separate data-preparation path, not the cross-validation evaluation.
-- `route_segment_sanity.py` contains checks for the tracking segments used as
-  model inputs.
 - `11cross_validation.py` provides a Python wrapper around the neural evaluation.
 
 ## What the numbered files do
