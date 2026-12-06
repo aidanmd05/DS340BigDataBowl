@@ -1,62 +1,88 @@
 # Code guide
 
-The project overview and main run instructions are in the
-[repository README](../README.md). This guide describes what is in this folder and
-how to run its scripts.
+The project's question, setup instructions, and quick start are in the
+[main README](../README.md). This page explains the current code organization and
+the evaluation choices.
 
-## Main evaluation
+## Evaluation modes
 
-Run commands from the repository root in PowerShell. First install the packages as
-described in the main README, then choose a new output folder for each run:
+Run commands from the repository root in PowerShell. Install packages first using
+the main README, then select a new output folder for each experiment:
 
 ```powershell
-# LSTM-only and LSTM + Combine models, using mean pooling.
+# Standard LSTM-only vs. LSTM + seven Combine measurements, with mean pooling.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
 
-# Both feature sets with mean, max, learned-weight, and self-attention pooling.
+# The standard feature sets, each tested with four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
+
+# Add the ten-yard split and bench reps to the standard Combine measurements.
+.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate all-combine-scores --output outputs\all_combine_scores
+
+# Compare all official Combine scores with those scores plus college production.
+.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate college-production --output outputs\college_production
 ```
 
-The default evaluation uses five folds, three training seeds, and up to 200 epochs
-per model. Training stops early when validation scores stop improving. The run
-creates metrics, model-comparison plots, and files for examining the folds and
-predictions inside the output folder. Evaluation refuses to reuse a folder that
-already contains a run configuration.
+The two added-feature modes use mean pooling. The default run uses five folds,
+three training seeds, up to 200 epochs, and 500 player-bootstrap samples. Training
+can stop early based on validation performance. Runs write metrics, plots, and
+fold-level details to the chosen output folder; the folder must not already contain
+a run configuration.
 
-For options such as fold count, training length, and bootstrap samples, run:
+To see all command-line options:
 
 ```powershell
 .\.venv\Scripts\python.exe code-section\run_sections.py --help
 ```
 
-## Other scripts
+## How the targets are made
 
-- `06targets.py` prepares descriptive rookie-season route and target summaries.
-  This is a separate data-preparation path, not the cross-validation evaluation.
-- `11cross_validation.py` provides a Python wrapper around the neural evaluation.
+The play data is limited to regular-season routes from each receiver's rookie year
+for model outcomes. Separation is compared within route and defensive context,
+including coverage and defender cushion. Context groups with little data borrow
+information from broader groups.
 
-## What the numbered files do
+For each fold, the evaluation builds a separation score from the inner-training
+players. It then uses an empirical Bayes adjustment to pull uncertain player-family
+scores toward that family's training average. This makes estimates from smaller
+samples less extreme, while keeping held-out players out of the reference and the
+adjustment. A player needs at least 20 usable rookie separation observations in a
+route family by default.
 
-- `01setup.py` — shared settings, route families, and drill categories.
-- `02load_data.py` — loads the local CSVs and filters play data to regular-season
-  games.
-- `03data_audit.py` — checks data coverage and which players have usable drills
-  and route outcomes.
+The current route mapping groups **FLAT** and **SCREEN** with **short** routes.
+This differs from earlier project versions that excluded them.
+
+`06targets.py` can also be run on its own:
+
+```powershell
+.\.venv\Scripts\python.exe code-section\06targets.py
+```
+
+That command writes descriptive rookie-route summaries to
+`outputs\rookie_context`. It does not train a model or run the held-out evaluation.
+
+## Code map
+
+- `01setup.py` — shared settings, drill groups, and route families.
+- `02load_data.py` — loads the local CSVs and filters game data to regular season.
+- `03data_audit.py` — checks data coverage and player eligibility.
 - `04cleaning_and_kinematics.py` — checks tracking attempts and derives movement
   features.
-- `05rep_tensors.py` — trims and resamples each drill into a fixed-length
+- `05rep_tensors.py` — trims each drill and resamples it into a fixed-length
   sequence.
-- `06targets.py` — builds rookie-season outcomes and context-adjusted target
-  summaries.
-- `08dataset_and_batching.py` — prepares player-level examples and batches drills
-  with different numbers of reps.
-- `09model.py` — defines the LSTM sequence encoder, pooling choices, and
-  prediction layer.
-- `10training.py` — trains models, uses validation for early stopping, and scores
-  predictions.
-- `evaluation.py` — puts data preparation, cross-validation, model comparisons,
-  and result files together.
-- `run_sections.py` — command-line entry point for model evaluation.
+- `06targets.py` — prepares context-adjusted rookie outcomes and fold-specific
+  empirical Bayes targets.
+- `08dataset_and_batching.py` — prepares player examples and batches players with
+  different numbers of drill reps.
+- `09model.py` — defines the LSTM, pooling methods, and prediction layer.
+- `10training.py` — trains models, applies early stopping, and scores predictions.
+- `11cross_validation.py` — Python wrapper for the standard neural comparison.
+- `evaluation.py` — coordinates target construction, cross-validation, model
+  comparisons, metrics, and plots.
+- `run_sections.py` — command-line entry point for the evaluation modes.
+- `tests/` — focused checks for target construction, data handling, and model
+  behavior; run them from the repository root with:
 
-The numbered filenames reflect the original section-based project organization;
-the gaps are intentional in the current folder.
+  ```powershell
+  .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+  ```
