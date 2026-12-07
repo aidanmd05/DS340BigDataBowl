@@ -64,25 +64,6 @@ adding an NGS college-production score.
 For the script-by-script guide and the different evaluation modes, see the
 [code-section README](code-section/README.md).
 
-## Get started
-
-From the repository root in PowerShell, set up the Python environment:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r local_requirements.txt
-```
-
-Run the standard comparison or the full pooling ablation:
-
-```powershell
-# Compare the two standard feature sets with mean pooling.
-.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
-
-# Compare tracking-only and separate-head models using all four pooling methods.
-.\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
-
-```
 
 The other supported modes compare the seven standard Combine measurements with
 all available official test scores, or test whether adding college production helps:
@@ -102,3 +83,6 @@ To see all options or run the focused tests:
 .\.venv\Scripts\python.exe code-section\run_sections.py --help
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+## AI Statement
+AI was used collaboratively throughout the project to help brainstorm and fill in gaps remaining after referencing lecture material. In particular, since LSTMs were only a part of one lecture and were not part of the homework, AI was used to help structure the LSTM head of the model from a vector dimension and code perspective. The overarching intent and design of the project was done without the use of AI, however it was consulted when making specific implementation decisions and used throughout the codebase. When possible, functions are tagged in the docstring with `AI ASSISTANCE` or manual comments to explain how AI contributed to the process, however this should not be taken as an entirely comphrehensive view of the division, since AI was allowed access to the code base and occasionally contributed hardening and other changes outside of the initial scope of what was requested of it.
