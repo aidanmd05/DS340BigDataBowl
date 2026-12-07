@@ -1,13 +1,13 @@
 # Predicting NFL Route Performance from Combine Drills
 
-*AI assistance was used to help format this README.*
+*AI was used to improve the formatting of the README for readability*
 
 ## Quick Start
 ```powershell
 # Compare the two standard feature sets with mean pooling.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
 
-# Compare both feature sets using all four pooling methods.
+# Compare tracking-only and separate-head models using all four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
 ```
 
@@ -39,16 +39,18 @@ is noisy. Each fold estimates this adjustment from its training players, helping
 keep held-out players out of target construction.
 
 Each neural model uses an LSTM to summarize a drill sequence, then combines a
-player's drill summaries. The standard comparison is:
+player's drill summaries. The main comparison is:
 
 - **LSTM only:** Combine tracking sequences.
-- **LSTM + Combine:** the same sequences plus seven official Combine results and
-  body measurements.
+- **Separate heads:** the tracking summary and 13 Combine/NGS inputs each produce
+  a score, and the scores are added together.
 
-The ablation run compares four ways to combine a player's drill summaries: mean,
-max, learned weights, and self-attention. There are also two optional feature
-experiments: adding the ten-yard split and bench reps to the official Combine
-inputs, and then adding an NGS college-production score.
+The ablation run compares these tracking-only and separate-head models with four
+ways to combine a player's drill summaries: mean, max, learned weights, and
+self-attention. By default, it uses the same player eligibility rules and target
+threshold as the neural run. There are also two optional feature experiments:
+adding the ten-yard split and bench reps to the standard Combine inputs, and then
+adding an NGS college-production score.
 
 ## Repository layout
 
@@ -77,7 +79,7 @@ Run the standard comparison or the full pooling ablation:
 # Compare the two standard feature sets with mean pooling.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate neural --output outputs\neural
 
-# Compare both feature sets using all four pooling methods.
+# Compare tracking-only and separate-head models using all four pooling methods.
 .\.venv\Scripts\python.exe code-section\run_sections.py --evaluate ablations --output outputs\ablations
 
 ```
