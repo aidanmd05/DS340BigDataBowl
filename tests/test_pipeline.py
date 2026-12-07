@@ -5,13 +5,18 @@ import io
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'code-section'))
-from evaluation import FeatureScaler, make_splits, rookie_intervals, rookie_player_table, score_rookie
+import run_sections
+from evaluation import (
+    ALL_INPUTS, FeatureScaler, build_model_variants, make_splits,
+    rookie_intervals, rookie_player_table, score_rookie,
+)
 
 
 class PipelineTests(unittest.TestCase):
@@ -57,6 +62,44 @@ class PipelineTests(unittest.TestCase):
         reps += [dict(nfl_id=2, family_id=route) for _ in range(3)]
         ids, _ = rookie_player_table(reps, [1, 2], self.setup.MIN_ROUTE_REPS)
         self.assertEqual(ids, [2])
+
+    def test_family_complete_cohort_is_optional(self):
+        route = self.setup.FAMILY_ID['route']
+        sprint = self.setup.FAMILY_ID['sprint']
+        reps = [dict(nfl_id=pid, family_id=route) for pid in [1, 2] for _ in range(3)]
+        reps.append(dict(nfl_id=2, family_id=sprint))
+        ids, _ = rookie_player_table(reps, [1, 2], 3)
+        self.assertEqual(ids, [1, 2])
+        complete, _ = rookie_player_table(reps, [1, 2], 3, require_all_families=True)
+        self.assertEqual(complete, [2])
+
+    def test_ablation_variants_use_neural_models_and_all_13_inputs(self):
+        variants = build_model_variants(pooling_sweep=True)
+        expected = {
+            f'{feature_set}_{pool}'
+            for feature_set in ('lstm_only', 'separate_heads')
+            for pool in ('mean', 'max', 'weighted', 'attention')
+        }
+        self.assertEqual(set(variants), expected)
+        self.assertEqual(len(ALL_INPUTS), 13)
+        self.assertTrue(variants['separate_heads_mean']['separate_attribute_head'])
+        self.assertTrue(variants['separate_heads_mean']['use_attrs'])
+
+    def test_ablation_cli_defaults_match_neural_threshold_and_cohort(self):
+        captured = {}
+
+        def capture(cfg, output, **kwargs):
+            captured[kwargs['ablations']] = cfg
+
+        with mock.patch('evaluation.run_evaluation', side_effect=capture):
+            run_sections.main(['--evaluate', 'neural', '--output', 'unused-neural'])
+            run_sections.main(['--evaluate', 'ablations', '--output', 'unused-ablations'])
+
+        neural_cfg = captured[False]
+        ablation_cfg = captured[True]
+        self.assertEqual(ablation_cfg['min_routes_per_family'],
+                         neural_cfg['min_routes_per_family'])
+        self.assertFalse(ablation_cfg['require_all_families'])
 
     def test_qc_rejects_duplicate_times_and_bad_channels(self):
         base = pd.DataFrame(dict(event_id=[1]*20, nfl_id=[1]*20,
