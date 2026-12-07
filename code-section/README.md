@@ -1,8 +1,6 @@
 # Code guide
 
-The project's question, setup instructions, and quick start are in the
-[main README](../README.md). This page explains the current code organization and
-the evaluation choices.
+The main project README is under the project root, this is an explaination of each file to help orientation.
 
 ## Evaluation modes
 
@@ -62,9 +60,6 @@ adjustment. The neural and ablations modes both default to at least one valid ro
 separation observation per receiver and route family. The added-feature evaluation
 modes default to 20; `--min-routes` can override the threshold in any evaluation.
 
-The current route mapping groups **FLAT** and **SCREEN** with **short** routes.
-This differs from earlier project versions that excluded them.
-
 `06targets.py` can also be run on its own:
 
 ```powershell
@@ -72,7 +67,7 @@ This differs from earlier project versions that excluded them.
 ```
 
 That command writes descriptive rookie-route summaries to
-`outputs\rookie_context`. It does not train a model or run the held-out evaluation.
+`outputs\rookie_context`. It does not train a model or run any evaluation.
 
 ## Code map
 
@@ -85,6 +80,8 @@ That command writes descriptive rookie-route summaries to
   sequence.
 - `06targets.py` — prepares context-adjusted rookie outcomes and fold-specific
   empirical Bayes targets.
+- `07joins.py` — removed legacy file; noted here to explain the gap
+  between the 06 and 08 files. Since imports are name specific, the modeule numbering was maintained.
 - `08dataset_and_batching.py` — prepares player examples and batches players with
   different numbers of drill reps.
 - `09model.py` — defines the LSTM, pooling methods, and prediction layer.
